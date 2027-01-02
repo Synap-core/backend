@@ -19,6 +19,8 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
+  /** What the pod admin lets people approve inside the app. */
+  decides: ["changes", "followups", "imports"],
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -61,7 +63,8 @@ vi.mock("../../access/index.js", async (importOriginal) => ({
 vi.mock("../../routers/oauth/app-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadPersonTokenApp: async () => h.app,
-  podAppTrusted: async () => h.trusted,
+  podAppTrustNow: async () =>
+    h.trusted ? { documentSha256: "aaa", decides: h.decides } : null,
 }));
 vi.mock(
   "../../routers/proposals/review-authority.js",
@@ -176,6 +179,7 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(async () => {
+  h.decides = ["changes", "followups", "imports"];
   PERSON = randomUUID();
   h.trusted = true;
   h.canReview = true;
@@ -205,6 +209,13 @@ describe("a no with a tap", () => {
     expect((row.data as Record<string, unknown>).rejectedInApp).toMatchObject({
       name: "Menteo",
     });
+  });
+
+  it("whatever is turned off for the app: a no applies nothing", async () => {
+    h.decides = [];
+    const id = await file();
+    await refuse(id);
+    expect((await rowOf(id)).status).toBe("rejected");
   });
 
   it.each([

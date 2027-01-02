@@ -32,9 +32,11 @@
 import { presenceInput } from "../utils/presence-input.js";
 import {
   podAppApprovalId,
+  podAppDecidesId,
   podAppTrustId,
   presenceProofSchema,
 } from "@synap-core/types/presence";
+import { APP_DECIDES_GROUPS } from "@synap-core/types/app-decides";
 import { assertPresenceForRequest } from "../services/presence/gate.js";
 import { AppAccessInputSchema } from "../services/app-access-input.js";
 import { z } from "zod";
@@ -83,6 +85,8 @@ import {
   approvePodAppFor,
   podApprovalsForAdmin,
   podTrustsForAdmin,
+  readAppDecidesChange,
+  setAppDecidesFor,
   trustPodAppFor,
   untrustPodAppFor,
   podApprovedApps,
@@ -655,6 +659,44 @@ export const appsRouter = router({
           clientId: input.clientId,
           adminUserId: ctx.userId,
         }),
+        ctx.userId
+      );
+    }),
+
+  /**
+   * Choose what people may approve inside one trusted app (founder, 1 Jan
+   * 2027): some of `APP_DECIDES_GROUPS`. Everything else is approved on the
+   * pod's page. Refused while the app is not trusted now. A person's act,
+   * freshly signed in; opening a group also takes a proof of presence for
+   * this exact choice (`pod_app_decides`), closing one takes none.
+   */
+  adminSetAppDecides: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
+    .use(requireFreshAuthentication)
+    .input(
+      z.object({
+        clientId: z.string().min(1).max(512),
+        /** The choice the person was shown: refused when it is no longer the one held. */
+        from: z.array(z.enum(APP_DECIDES_GROUPS)).max(20),
+        decides: z.array(z.enum(APP_DECIDES_GROUPS)).max(20),
+        presence: presenceProofSchema.optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCredential(ctx, "choose what is approved inside an app");
+      const change = await readAppDecidesChange(input);
+      // `from` is what the pod holds now: the read above refused anything else.
+      if (input.decides.some((group) => !input.from.includes(group))) {
+        await assertPresenceForRequest({
+          userId: ctx.userId,
+          kind: "pod_app_decides",
+          id: await podAppDecidesId(input),
+          proof: input.presence ?? null,
+          door: "trpc.apps.adminSetAppDecides",
+        });
+      }
+      return adminPolicyView(
+        await setAppDecidesFor({ change, adminUserId: ctx.userId }),
         ctx.userId
       );
     }),

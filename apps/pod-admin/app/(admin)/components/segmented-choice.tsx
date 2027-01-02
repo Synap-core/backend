@@ -54,6 +54,7 @@ export function SegmentedChoice<K extends string>({
   className = "",
   radio = false,
   disabled = false,
+  tall = false,
 }: {
   options: readonly SegmentedOption<K>[];
   active: K;
@@ -64,7 +65,11 @@ export function SegmentedChoice<K extends string>({
   radio?: boolean;
   /** While a choice is being saved. */
   disabled?: boolean;
+  /** 40 px targets, for a choice people set on a phone. */
+  tall?: boolean;
 }) {
+  // With nothing chosen yet, the group is still one tab stop: its first option.
+  const chosen = options.some((o) => o.key === active);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = radioKeyTarget(e.key, index, options.length);
@@ -95,14 +100,14 @@ export function SegmentedChoice<K extends string>({
               ? {
                   role: "radio",
                   "aria-checked": pressed,
-                  tabIndex: pressed ? 0 : -1,
+                  tabIndex: pressed || (!chosen && i === 0) ? 0 : -1,
                   onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) =>
                     onKeyDown(e, i),
                 }
               : { "aria-pressed": pressed })}
             onClick={() => onSelect(o.key)}
             className={[
-              "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1",
+              `inline-flex ${tall ? "min-h-10 px-3" : "min-h-8 px-2.5"} items-center gap-1.5 rounded-md py-1`,
               "type-meta font-medium tracking-tight transition-colors motion-reduce:transition-none",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
               pressed

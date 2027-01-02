@@ -24,6 +24,12 @@
  *     (`ordinary-run.ts`): the verdict skips the undo planner for that one door
  *     only, after both halves of the run rule; a tap tells the executor it
  *     allows this run only, and the executor then renews no rule's pin.
+ *  4c. Letting a process go on and a simple import are two more branches of
+ *     that kind (`ordinary-step.ts`, `ordinary-import.ts`), each read by its
+ *     door before the shape of the five; undo is skipped for the two run
+ *     branches only; a step asks the one reading of a playbook a run asks.
+ *  4d. Every yes names one kind of a closed list, and the app's own choice of
+ *     groups is asked before it, and every kind has exactly one group.
  *  5. `proposal.approve` and `proposal.approve_ordinary` do not cover each
  *     other, and `*` does not reach an app (it is cut with the review verbs).
  *
@@ -42,12 +48,20 @@ import { wouldBeRevertable } from "../routers/proposals/revert.js";
 import {
   ORDINARY_APPROVAL_PERMISSION,
   ORDINARY_DOORS,
+  ORDINARY_KINDS,
+  ordinaryKindOf,
 } from "../services/proposals/ordinary-approval.js";
+import { ORDINARY_IMPORT_DOOR } from "../services/proposals/ordinary-import.js";
+import { ORDINARY_STEP_DOOR } from "../services/proposals/ordinary-step.js";
 import {
   ORDINARY_RUN_DOOR,
   RUN_READ_INTENTS,
 } from "../services/proposals/ordinary-run.js";
 import { grantsDecision } from "../routers/oauth/app-client.js";
+import {
+  APP_DECIDES_GROUPS,
+  APP_DECIDES_GROUP_OF_KIND,
+} from "@synap-core/types/app-decides";
 
 const SRC = join(__dirname, "..");
 const read = (rel: string) => readFileSync(join(SRC, rel), "utf8");
@@ -130,7 +144,7 @@ describe("the door asks the one verdict, the verdict asks the narrow right", () 
     const v = read("services/proposals/ordinary-approval.ts");
     for (const piece of [
       /assertMayDecideProposal\(\s*"approve_ordinary"/,
-      /podAppTrusted\(/,
+      /podAppTrustNow\(/,
       /wouldBeRevertable\(/,
       /sensitiveApprovalReason\(/,
       /proposalPageOnlyReason\(/,
@@ -193,18 +207,30 @@ describe("starting a playbook is its own branch", () => {
     expect(GATE_DOOR_REACH[ORDINARY_RUN_DOOR]).toBe("effect");
   });
 
-  it("the undo planner is skipped for a run only, which answers to the run rule", () => {
+  it("the undo planner is skipped for the two run branches only", () => {
     expect(v).toMatch(
-      /isRun \? isOrdinaryRunShape\(p\) : isOrdinaryShape\(p\)/
+      /kind !== "runs" &&\s*kind !== "steps" &&\s*\(!p\.targetId \|\|\s*!wouldBeRevertable\(/
     );
-    expect(v).toMatch(/!isRun &&\s*\(!p\.targetId \|\|\s*!wouldBeRevertable\(/);
+  });
+
+  it("each branch has its own shape and its own last word", () => {
     expect(v).toMatch(
-      /if \(isRun && !\(await isOrdinaryRun\(p, args\.userId\)\)\)/
+      /kind === "runs"\s*\? isOrdinaryRunShape\(p\)\s*: kind === "steps"\s*\? isOrdinaryStepShape\(p\)\s*: kind === "imports"\s*\? isOrdinaryImportShape\(p\)\s*: isOrdinaryShape\(p\)/
     );
-    // The run rule is the last word: nothing answers yes for a run before it.
-    expect(v.lastIndexOf("return decides;")).toBeGreaterThan(
-      v.indexOf("await isOrdinaryRun(")
-    );
+    const yes = v.lastIndexOf("return { ...decides, kind };");
+    for (const [kind, rule] of [
+      ["runs", "isOrdinaryRun"],
+      ["steps", "isOrdinaryStep"],
+      ["imports", "isOrdinaryImport"],
+    ]) {
+      const at = v.indexOf(
+        `if (kind === "${kind}" && !(await ${rule}(p, args.userId)))`
+      );
+      expect(at, rule).toBeGreaterThan(-1);
+      // Nothing answers yes before it.
+      expect(yes).toBeGreaterThan(at);
+    }
+    expect(v.match(/return \{ \.\.\.decides, kind \};/g)).toHaveLength(1);
   });
 
   it("reads only two intents, and asks the safe run rule for the rest", () => {
@@ -224,6 +250,112 @@ describe("starting a playbook is its own branch", () => {
     expect(read("routers/proposals/executors/playbook.ts")).toMatch(
       /!thisRunOnly &&\s*typeof raw\.automationId === "string"/
     );
+  });
+});
+
+describe("a step and an import are their own branches", () => {
+  it("never join the five doors", () => {
+    expect(ORDINARY_STEP_DOOR).toBe("focus_session/playbook.stage_gate");
+    expect(ORDINARY_IMPORT_DOOR).toBe("entity/import.graph");
+    expect(ORDINARY_DOORS.has(ORDINARY_STEP_DOOR)).toBe(false);
+    expect(ORDINARY_DOORS.has(ORDINARY_IMPORT_DOOR)).toBe(false);
+  });
+
+  it("a step asks the one reading of a playbook, then and now", () => {
+    const step = read("services/proposals/ordinary-step.ts");
+    expect(step).toMatch(/await worksInsideThePod\(started, \{/);
+    expect(step).toMatch(/await worksInsideThePod\(playbook, \{/);
+    const run = read("services/proposals/ordinary-run.ts");
+    expect(run).toMatch(/return worksInsideThePod\(playbook, \{/);
+    // The rule itself is asked in one place, never written again here.
+    expect(run.match(/preApprovalEligibility\(\{/g)).toHaveLength(1);
+    expect(step).not.toMatch(/preApprovalEligibility\(/);
+  });
+
+  it("an import and a batch of creates share one reading of a create", () => {
+    for (const file of ["ordinary-approval", "ordinary-import"]) {
+      expect(read(`services/proposals/${file}.ts`)).toMatch(
+        /isPlainCreateOp\(op, p\.workspaceId\)/
+      );
+    }
+    expect(read("services/proposals/ordinary-create-op.ts")).toMatch(
+      /!mayMergeOntoExisting\(op\.profileSlug, op\.properties\)/
+    );
+    // It creates records, so the pod's undo planner answers for it too.
+    expect(
+      wouldBeRevertable({
+        targetType: "entity",
+        targetId: "00000000-0000-4000-8000-000000000001",
+        proposalType: "import.graph",
+        data: { operations: [{ op: "create_entity", profileSlug: "note" }] },
+      })
+    ).toBe(true);
+  });
+});
+
+describe("every yes names one kind", () => {
+  it("of a closed list, one per door", () => {
+    expect([...ORDINARY_KINDS].sort()).toEqual([
+      "documents",
+      "imports",
+      "records",
+      "runs",
+      "steps",
+    ]);
+    const kindOf = (door: string, data: unknown = {}) => {
+      const slash = door.indexOf("/");
+      return ordinaryKindOf({
+        targetType: door.slice(0, slash),
+        proposalType: door.slice(slash + 1),
+        data,
+      });
+    };
+    expect(
+      Object.fromEntries(
+        [
+          ...ORDINARY_DOORS,
+          ORDINARY_RUN_DOOR,
+          ORDINARY_STEP_DOOR,
+          ORDINARY_IMPORT_DOOR,
+        ].map((door) => [door, kindOf(door)])
+      )
+    ).toEqual({
+      "entity/create": "records",
+      "entity/update": "records",
+      "document/create": "documents",
+      "document/update": "documents",
+      "document/section_update": "documents",
+      "playbook/run": "runs",
+      "focus_session/playbook.stage_gate": "steps",
+      "entity/import.graph": "imports",
+    });
+    // A batch of creates is records, whatever filed it.
+    expect(
+      kindOf("entity/capture.graph", { operations: [{ op: "create_entity" }] })
+    ).toBe("records");
+  });
+});
+
+describe("what a pod admin turned off for the app", () => {
+  const v = read("services/proposals/ordinary-approval.ts");
+
+  it("is asked before every yes, and never of a no", () => {
+    const asked = v.indexOf("if (!decides.caller.decides.includes(group))");
+    expect(asked).toBeGreaterThan(-1);
+    expect(v.lastIndexOf("return { ...decides, kind };")).toBeGreaterThan(
+      asked
+    );
+    const no = v.indexOf("export async function inAppRefusalVerdict(");
+    expect(v.slice(no, v.indexOf("\n}\n", no))).not.toMatch(/\.decides\b/);
+  });
+
+  it("every kind has a group, and every group has a kind", () => {
+    expect(Object.keys(APP_DECIDES_GROUP_OF_KIND).sort()).toEqual(
+      [...ORDINARY_KINDS].sort()
+    );
+    expect(
+      [...new Set(Object.values(APP_DECIDES_GROUP_OF_KIND))].sort()
+    ).toEqual([...APP_DECIDES_GROUPS].sort());
   });
 });
 

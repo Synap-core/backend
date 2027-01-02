@@ -24,6 +24,8 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
+  /** What the pod admin lets people approve inside the app. */
+  decides: ["changes", "followups", "imports"],
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -61,7 +63,7 @@ vi.mock("../../access/index.js", async (importOriginal) => ({
 vi.mock("../../routers/oauth/app-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadPersonTokenApp: async () => h.app,
-  podAppTrusted: async () => true,
+  podAppTrustNow: async () => ({ documentSha256: "aaa", decides: h.decides }),
 }));
 vi.mock(
   "../../routers/proposals/review-authority.js",
@@ -189,10 +191,12 @@ async function record(workspaceId: string | null): Promise<string> {
 const rowOf = (
   run: Record<string, unknown>,
   envelope: Record<string, unknown> = {},
-  workspaceId: string | null = W
+  workspaceId: string | null = W,
+  subjectUserId: string | null = PERSON
 ) => ({
   id: randomUUID(),
   workspaceId,
+  subjectUserId,
   targetType: "playbook",
   proposalType: "run",
   data: {
@@ -218,9 +222,15 @@ const grant: KeyGrant = {
 /** File the request and tap Approve in the app. */
 async function tap(row: ReturnType<typeof rowOf>) {
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, created_at, updated_at)
-     values ($1, 'pending', 'run', 'playbook', $2, $3::jsonb, '[]'::jsonb, '[]'::jsonb, $4, now(), now())`,
-    [row.id, randomUUID(), JSON.stringify(row.data), row.workspaceId]
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, subject_user_id, created_at, updated_at)
+     values ($1, 'pending', 'run', 'playbook', $2, $3::jsonb, '[]'::jsonb, '[]'::jsonb, $4, $5, now(), now())`,
+    [
+      row.id,
+      randomUUID(),
+      JSON.stringify(row.data),
+      row.workspaceId,
+      row.subjectUserId,
+    ]
   );
   return runWithGrant(grant, () =>
     approveOrdinaryInApp({
@@ -249,6 +259,7 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(async () => {
+  h.decides = ["changes", "followups", "imports"];
   PERSON = randomUUID();
   h.ran.length = 0;
   h.asked.length = 0;
@@ -293,6 +304,20 @@ describe("one safe run: the tap starts it, and only it", () => {
     expect(h.asked[0]).not.toHaveProperty("agentUserId");
   });
 
+  it("not where follow-ups are turned off for the app", async () => {
+    const p = await playbook();
+    h.decides = ["changes", "imports"];
+    await expect(
+      tap(rowOf({ playbookId: p.id, name: p.name }))
+    ).rejects.toMatchObject({
+      cause: { reasonCode: "OPEN_THE_SHEET", why: "turned_off_here" },
+    });
+    expect(h.ran).toEqual([]);
+    h.decides = ["followups"];
+    const on = await tap(rowOf({ playbookId: p.id, name: p.name }));
+    expect(on.success).toBe(true);
+  });
+
   it("a rule's request that names its playbook by name", async () => {
     const p = await playbook();
     const row = rowOf(
@@ -305,6 +330,19 @@ describe("one safe run: the tap starts it, and only it", () => {
     );
     expect((await tap(row)).success).toBe(true);
     expect(h.ran).toEqual([{ id: row.id, thisRunOnly: true }]);
+  });
+
+  it("only the approver's own request: it starts as the person it is for", async () => {
+    const p = await playbook();
+    for (const subject of [randomUUID(), null]) {
+      await opensSheet(
+        rowOf({ playbookId: p.id }, {}, W, subject),
+        "run_needs_the_sheet"
+      );
+    }
+    // Refused before anyone's choice of agent is read.
+    expect(h.asked).toEqual([]);
+    expect((await tap(rowOf({ playbookId: p.id }))).success).toBe(true);
   });
 
   it("a person or a company, kept pod-wide, may be its record", async () => {

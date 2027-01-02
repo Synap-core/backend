@@ -38,10 +38,13 @@ import {
   PeopleList,
   appFailure,
 } from "./app-object-parts";
+import { ResourceRowError } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { AccessPanel } from "../../../_lib/access/access-panel";
 import { appActivityLine } from "./app-activity";
 import { ViaChip } from "./via-chip";
+import { AppDecidesSection } from "./app-decides-section";
+import { applicationsT } from "./copy";
 
 export function KeyAppObject({
   publicId,
@@ -71,6 +74,15 @@ export function KeyAppObject({
     },
   });
   useReauthOnUnauthorized(query.error, revoke.error, remove.error);
+  // An app connected through its web address (a pod app): its client id is
+  // the group it is listed under, found by this connection's id.
+  const podApps = trpc.apps.adminPodApps.useQuery(undefined, {
+    staleTime: 30_000,
+    enabled: query.data?.mode === "oauth",
+  });
+  const podApp = podApps.data?.find((g) =>
+    g.members.some((m) => m.public_id === publicId)
+  );
 
   if (query.isLoading) return frame.loading("Loading app…");
   const app = query.data;
@@ -223,6 +235,19 @@ export function KeyAppObject({
                 </div>
               )}
             </AccessPanel>
+
+            {/* A Synap app is never marked trusted, so it has no such choice. */}
+            {podApp && !podApp.verified && !app.revoked_at ? (
+              <AppDecidesSection
+                clientId={podApp.client_id}
+                appName={app.name}
+              />
+            ) : podApps.error && !app.revoked_at ? (
+              <ResourceRowError
+                message={applicationsT()("decides.failed")}
+                onRetry={() => void podApps.refetch()}
+              />
+            ) : null}
 
             <SectionCard
               variant="flat"

@@ -390,7 +390,7 @@ describe("Menteo's consent in French", () => {
     expect(eOff).toContain("off (it asked)");
     expect(eOff).not.toMatch(/Approve ordinary|approve_ordinary/i);
     expect(eOff).toContain(
-      "Approve everyday changes and start playbooks with a tap in the app (never sending, deleting or sharing)"
+      "Approve everyday changes and simple imports, start playbooks and move them to their next step, with a tap in the app (never sending, deleting or sharing)"
     );
     const eOn = view("en", true);
     expect(eOn).not.toContain("off (it asked)");
@@ -409,11 +409,11 @@ describe("Menteo's consent in French", () => {
     } as unknown as Parameters<typeof decideLine>[0];
     setAmbientCatalogLocale("fr");
     expect(decideLine(row, "person")).toBe(
-      "Approuver les modifications courantes et lancer des processus d’un geste dans l’application (jamais d’envoi, de suppression ni de partage)"
+      "Approuver les modifications courantes et les imports simples, lancer des processus et les faire passer à l’étape suivante, d’un geste dans l’application (jamais d’envoi, de suppression ni de partage)"
     );
     setAmbientCatalogLocale("en");
     expect(decideLine(row, "person")).toBe(
-      "Approve everyday changes and start playbooks with a tap in the app (never sending, deleting or sharing)"
+      "Approve everyday changes and simple imports, start playbooks and move them to their next step, with a tap in the app (never sending, deleting or sharing)"
     );
   });
 

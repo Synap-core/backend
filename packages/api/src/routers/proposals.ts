@@ -2980,8 +2980,9 @@ export const proposalsRouter = router({
   /**
    * Approve an ORDINARY request with one tap inside a trusted pod app (founder,
    * 29 Dec 2026): creating or updating ordinary records or documents, undoable,
-   * needing no proof; or starting a playbook that Synap AI works alone and that
-   * reaches nothing outside. The rule is `ordinaryApprovalVerdict`; anything it
+   * needing no proof; starting a playbook that Synap AI works alone and that
+   * reaches nothing outside, or letting such a run go on to its next step; or a
+   * simple import of new records and their links. The rule is `ordinaryApprovalVerdict`; anything it
    * refuses answers FORBIDDEN with `reasonCode: OPEN_THE_SHEET` and the app
    * opens the pod's confirm sheet instead. `expectedRevision` is required.
    * `approve` itself is unchanged (an app's token never holds it).

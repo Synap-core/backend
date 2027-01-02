@@ -140,6 +140,11 @@ const KEPT: ReadonlyArray<{ file: string; text: string; why: string }> = [
     text: '"synap app connect"',
     why: "a CLI command shown to copy",
   },
+  {
+    file: "app/(admin)/applications/_lib/copy.ts",
+    text: "hat can be approved in the app",
+    why: "the app is the connected one whose page this is (a pod app), and the setting says what its people approve there",
+  },
 ];
 
 interface Scanned {

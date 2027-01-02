@@ -49,6 +49,7 @@ import { SectionCard } from "../../components/section-card";
 import { StatusPill } from "../../components/status-pill";
 import { approvalSentence, tierLabel } from "../../../apps/_lib/pod-app-view";
 import { appHref } from "./app-inventory";
+import { APP_DECIDES_ANCHOR } from "./app-decides-section";
 import { applicationsT } from "./copy";
 import {
   podApprovalKey,
@@ -501,6 +502,16 @@ export function PodAppsCard() {
                     ? `${t("podApps.trust.lapsed")}. ${t("podApps.trust.lapsedHint")}`
                     : t("podApps.trust.hint")}
                 </p>
+              ) : null}
+              {trustOf.get(g.client_id) &&
+              !trustOf.get(g.client_id)!.lapsed &&
+              g.members.find((m) => !m.revoked_at) ? (
+                <Link
+                  href={`${appHref("key", g.members.find((m) => !m.revoked_at)!.public_id)}#${APP_DECIDES_ANCHOR}`}
+                  className="inline-flex min-h-10 items-center pl-6 text-xs font-medium text-foreground/80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  {t("decides.link")}
+                </Link>
               ) : null}
               <ul className="flex flex-col gap-1 pl-6">
                 {g.members.map((m) => (

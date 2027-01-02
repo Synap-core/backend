@@ -7,7 +7,9 @@
  * proposal. Anything the verdict refuses answers `OPEN_THE_SHEET`: the app
  * opens the pod's confirm sheet instead, as it did before. A request to start a
  * playbook is approved here only when it is a safe run
- * (`services/proposals/ordinary-run.ts`), and for that run only.
+ * (`services/proposals/ordinary-run.ts`), and for that run only; a process may
+ * go on to its next step on the same terms (`ordinary-step.ts`), and a simple
+ * import may land (`ordinary-import.ts`).
  *
  * What the caller must send: the proposal id and `expectedRevision`, the
  * revision count it showed (REQUIRED here, refused when stale: the person

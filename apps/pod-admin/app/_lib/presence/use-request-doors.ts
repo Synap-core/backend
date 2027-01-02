@@ -20,6 +20,7 @@
 
 import {
   podAppApprovalId,
+  podAppDecidesId,
   podAppTrustId,
   presenceBatchId,
 } from "@synap-core/types/presence";
@@ -167,6 +168,37 @@ export function useTrustPodApp(
         label,
         input
       ),
+    defaults
+  );
+}
+
+/**
+ * `apps.adminSetAppDecides`: what people approve inside one trusted app.
+ * Opening a group proves that exact choice (`pod_app_decides`); closing one
+ * proves nothing.
+ */
+export function useSetAppDecides(
+  label?: DoorLabel<{ clientId: string }>,
+  defaults: DoorHandlers<
+    Resolves<typeof trpc.apps.adminSetAppDecides.useMutation>,
+    InputFor<typeof trpc.apps.adminSetAppDecides.useMutation>
+  > = {}
+) {
+  return usePresenceDoor(
+    trpc.apps.adminSetAppDecides.useMutation(),
+    async (input: InputFor<typeof trpc.apps.adminSetAppDecides.useMutation>) =>
+      input.decides.some((group) => !input.from.includes(group))
+        ? labelled(
+            {
+              request: {
+                kind: "pod_app_decides",
+                id: await podAppDecidesId(input),
+              },
+            },
+            label,
+            input
+          )
+        : null,
     defaults
   );
 }

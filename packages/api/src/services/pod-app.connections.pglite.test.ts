@@ -127,6 +127,7 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { AppRepository, runWithGrant } from "@synap/database";
 import * as schema from "@synap/database/schema";
+import type { AppDecidesGroup } from "@synap-core/types/app-decides";
 import { readAgentGovernance } from "@synap/database/agent-governance";
 import { liveApiKeyIds } from "@synap/jobs/workers/webhook-worker.js";
 import { computeS256Challenge } from "../routers/oauth/protocol.js";
@@ -153,17 +154,26 @@ import {
   podAppsStatusForManager,
   renewPodAppForManager,
 } from "./pod-app-renewal.js";
+import {
+  readPodAppPolicy,
+  setPodAppManagerMayRenew,
+  trustPodApp,
+  untrustPodApp,
+} from "./pod-app-policy.js";
 import { invalidatePresenceMode } from "./presence/mode.js";
 import {
   PRESENCE_REQUIRED,
   podAppApprovalId,
+  podAppDecidesId,
   podAppTrustId,
 } from "@synap-core/types/presence";
 import {
   appSignInReach,
   describePodAppActsAs,
   podAppTrusted,
+  podAppTrustNow,
 } from "../routers/oauth/app-client.js";
+import { readAppDecidesChange, setAppDecidesFor } from "./pod-app-approval.js";
 import { resolveKeyIdentity } from "../access/key-identity.js";
 import { oauthKeyInstanceId } from "../routers/oauth/config.js";
 
@@ -1890,6 +1900,52 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     expect(await podAppTrusted(TRUSTED)).toBe(true);
   });
 
+  it("two changes made at once both hold, whichever comes first", async () => {
+    const other = `${TRUSTED}?other`;
+    const trustOther = () =>
+      trustPodApp({
+        trust: { clientId: other, documentSha256: "o", trustedBy: ADMIN },
+      });
+    const end = () => untrustPodApp({ clientId: TRUSTED, changedBy: ADMIN });
+    for (const order of [
+      [end, trustOther],
+      [trustOther, end],
+    ]) {
+      await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+      await untrustPodApp({ clientId: other, changedBy: ADMIN });
+      await Promise.all(order.map((change) => change()));
+      const { trusted } = await readPodAppPolicy();
+      expect(trusted.map((t) => t.clientId)).toEqual([other]);
+    }
+  });
+
+  it("each change writes only what it is about", async () => {
+    await caller(ADMIN).adminSetPolicy({ mode: "approved_only" });
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminApprovePodApp({ clientId: TRUSTED });
+    await setPodAppManagerMayRenew({ allowed: false, changedBy: ADMIN });
+    const before = await readPodAppPolicy();
+    expect(before).toMatchObject({
+      mode: "approved_only",
+      managerMayRenew: false,
+      approved: [{ clientId: TRUSTED }],
+      trusted: [{ clientId: TRUSTED }],
+    });
+    await caller(ADMIN).adminRevokePodApproval({ clientId: TRUSTED });
+    expect(await readPodAppPolicy()).toMatchObject({
+      mode: "approved_only",
+      managerMayRenew: false,
+      approved: [],
+      trusted: before.trusted,
+    });
+    await caller(ADMIN).adminSetPolicy({ mode: "all" });
+    expect(await readPodAppPolicy()).toMatchObject({
+      mode: "all",
+      managerMayRenew: false,
+      trusted: before.trusted,
+    });
+  });
+
   it("untrust clears it at once, and says so as an event", async () => {
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
     const policy = await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
@@ -1937,6 +1993,234 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     );
     expect(await podAppTrusted(TRUSTED)).toBe(false);
     expect((await caller(ADMIN).adminPolicy()).trusted).toEqual([]);
+  });
+
+  const ALL: AppDecidesGroup[] = ["changes", "followups", "imports"];
+  const decidesNow = async () =>
+    (await podAppTrustNow(TRUSTED))?.decides ?? null;
+  /** The choice a person looking at the page now is shown. */
+  const held = async () => (await decidesNow()) ?? [];
+  const changeDocument = (sha: string) =>
+    q(`update oauth_clients set metadata_sha256 = $2 where client_id = $1`, [
+      TRUSTED,
+      sha,
+    ]);
+
+  it("what is approved inside it: every group, then what the admin chose", async () => {
+    const trusted = await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    expect(trusted.trusted[0]!.decides).toEqual(ALL);
+    const closed = await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: await held(),
+      decides: ["imports", "changes", "imports"],
+    });
+    expect(closed.trusted[0]!.decides).toEqual(["changes", "imports"]);
+    expect(closed.trusted[0]!.lapsed).toBe(false);
+    expect(await decidesNow()).toEqual(["changes", "imports"]);
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: await held(),
+      decides: [],
+    });
+    expect(await decidesNow()).toEqual([]);
+    expect(await podAppTrusted(TRUSTED)).toBe(true);
+    // Another change of the policy carries the choice over.
+    await caller(ADMIN).adminSetPolicy({ mode: "all" });
+    expect(await decidesNow()).toEqual([]);
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: await held(),
+      decides: ["followups"],
+    });
+    expect((await caller(ADMIN).adminPolicy()).trusted[0]!.decides).toEqual([
+      "followups",
+    ]);
+    expect(
+      h.events.find((e) => e.type === "pod_app.decides_changed")
+    ).toMatchObject({
+      userId: ADMIN,
+      subjectType: "pod_app",
+      data: { from: ALL, to: ["changes", "imports"] },
+    });
+    expect(h.events.find((e) => e.type === "pod_app.trusted")).toMatchObject({
+      data: { decides: ALL },
+    });
+  });
+
+  it("opening a group takes a proof for that exact choice, closing one takes none", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await enforce();
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: await held(),
+      decides: ["changes"],
+    });
+    expect(await decidesNow()).toEqual(["changes"]);
+    // One closed and one opened is an opening.
+    const err = await caller(ADMIN)
+      .adminSetAppDecides({
+        clientId: TRUSTED,
+        from: ["changes"],
+        decides: ["imports"],
+      })
+      .then(
+        () => null,
+        (e: unknown) => e
+      );
+    expect(err).toMatchObject({ code: "FORBIDDEN" });
+    const cause = (
+      err as { cause?: { reasonCode?: string; proposalId?: string } }
+    ).cause;
+    expect(cause?.reasonCode).toBe(PRESENCE_REQUIRED);
+    expect(cause?.proposalId).toBe(
+      `pod_app_decides:${await podAppDecidesId({ clientId: TRUSTED, decides: ["imports"] })}`
+    );
+    expect(await decidesNow()).toEqual(["changes"]);
+  });
+
+  it("approving the app for everyone, or ending that, leaves the choice as it is", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: await held(),
+      decides: ["followups"],
+    });
+    await caller(ADMIN).adminApprovePodApp({ clientId: TRUSTED });
+    expect(await decidesNow()).toEqual(["followups"]);
+    await caller(ADMIN).adminRevokePodApproval({ clientId: TRUSTED });
+    expect(await decidesNow()).toEqual(["followups"]);
+  });
+
+  it("a name that is not a group is never stored", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await expect(
+      caller(ADMIN).adminSetAppDecides({
+        clientId: TRUSTED,
+        from: await held(),
+        decides: ["everything" as never],
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await decidesNow()).toEqual(ALL);
+  });
+
+  it("a choice made from an older page is refused, and the newer one stays", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    const shown = await held();
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: shown,
+      decides: ["changes", "followups"],
+    });
+    await expect(
+      caller(ADMIN).adminSetAppDecides({
+        clientId: TRUSTED,
+        from: shown,
+        decides: ["changes", "imports"],
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await decidesNow()).toEqual(["changes", "followups"]);
+    // The same between the check and the write.
+    const change = await readAppDecidesChange({
+      clientId: TRUSTED,
+      from: ["changes", "followups"],
+      decides: ALL,
+    });
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: await held(),
+      decides: [],
+    });
+    await expect(
+      setAppDecidesFor({ change, adminUserId: ADMIN })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await decidesNow()).toEqual([]);
+  });
+
+  it("only a pod admin, signed in themselves, chooses it", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    for (const c of [caller(ADMIN, SOME_AGENT), caller(MEMBER)]) {
+      await expect(
+        c.adminSetAppDecides({ clientId: TRUSTED, from: ALL, decides: [] })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(await decidesNow()).toEqual(ALL);
+  });
+
+  it("not for an app that is not trusted now, and a changed document ends the choice", async () => {
+    const choose = async () =>
+      caller(ADMIN).adminSetAppDecides({
+        clientId: TRUSTED,
+        from: await held(),
+        decides: [],
+      });
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
+    await expect(choose()).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: await held(),
+      decides: ["followups"],
+    });
+    try {
+      await changeDocument("changed");
+      expect(await podAppTrustNow(TRUSTED)).toBeNull();
+      expect((await caller(ADMIN).adminPolicy()).trusted[0]).toMatchObject({
+        lapsed: true,
+        decides: ["followups"],
+      });
+      await expect(choose()).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+    } finally {
+      await changeDocument(TRUSTED_SHA);
+    }
+    // Trusted again: what the admin had closed stays closed.
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    expect(await decidesNow()).toEqual(["followups"]);
+    // Trust ended and given anew: every group.
+    await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    expect(await decidesNow()).toEqual(ALL);
+  });
+
+  it("a document that changes while the choice is being made refuses it", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    const change = await readAppDecidesChange({
+      clientId: TRUSTED,
+      from: ALL,
+      decides: [],
+    });
+    try {
+      await changeDocument("changed");
+      await expect(
+        setAppDecidesFor({ change, adminUserId: ADMIN })
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    } finally {
+      await changeDocument(TRUSTED_SHA);
+    }
+    expect(await decidesNow()).toEqual(ALL);
+  });
+
+  it("a stored value that is not a choice reads as every group", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    const store = (decides: string) =>
+      q(
+        `update pod_settings set settings = jsonb_set(settings, '{podApps,trusted,0,decides}', $1::jsonb)`,
+        [decides]
+      );
+    await store(`["other", "changes"]`);
+    expect(await decidesNow()).toEqual(["changes"]);
+    await store(`"everything"`);
+    expect(await decidesNow()).toEqual(ALL);
+    // A trust given before the choice existed.
+    await q(
+      `update pod_settings set settings = settings #- '{podApps,trusted,0,decides}'`
+    );
+    expect(await decidesNow()).toEqual(ALL);
   });
 
   it("a Synap app and an app with no description page cannot be trusted", async () => {

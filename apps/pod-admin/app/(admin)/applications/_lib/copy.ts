@@ -95,6 +95,32 @@ export const en = {
   "podApps.add.fieldHint":
     "A pod app’s client id (its https address), or the website an AI client sends you back to, such as claude.ai.",
   "podApps.add.submit": "Approve",
+  "decides.title": "What can be approved in the app",
+  "decides.level.none": "Nothing",
+  "decides.level.daily": "Everyday things",
+  "decides.changes": "Records and documents",
+  "decides.changes.hint": "Create, edit",
+  "decides.followups": "Follow-ups",
+  "decides.followups.hint": "Start, move to the next step",
+  "decides.imports": "Imports",
+  "decides.imports.hint": "Add several records at once",
+  "decides.pod": "Sends, deletions, access",
+  "decides.pod.hint": "And tools, connections, keys",
+  "decides.pod.always": "Always in the pod",
+  "decides.rest": "The rest opens in the pod.",
+  "decides.all": "Everything opens in the pod.",
+  "decides.untrusted":
+    "Trust {name} first, then choose what can be approved in it.",
+  "decides.lapsed":
+    "{name} changed since you trusted it, so nothing can be approved in it for now.",
+  "decides.trustAgain": "Trust it again",
+  "decides.loading": "Loading what can be approved in the app",
+  "decides.failed": "Couldn’t load what can be approved in the app.",
+  "decides.saving": "Saving…",
+  "decides.saved": "Saved",
+  "decides.saveFailed":
+    "The change may not have gone through. Here is what the pod holds now.",
+  "decides.link": "What can be approved in the app",
   "podApps.renewal.label": "Let {name} renew the apps you already use",
   "podApps.renewal.hint":
     "When an app you use asks for more, {name} can approve the new version for you. They can’t add new apps.",
@@ -193,6 +219,32 @@ export const fr: Catalog<typeof en> = {
   "podApps.add.fieldHint":
     "L’identifiant client d’une application de pod (son adresse https), ou le site vers lequel un client IA vous renvoie, comme claude.ai.",
   "podApps.add.submit": "Approuver",
+  "decides.title": "Ce qui se valide dans l’appli",
+  "decides.level.none": "Rien",
+  "decides.level.daily": "Le quotidien",
+  "decides.changes": "Fiches et documents",
+  "decides.changes.hint": "Créer, modifier",
+  "decides.followups": "Suivis",
+  "decides.followups.hint": "Lancer, passer à l’étape suivante",
+  "decides.imports": "Imports",
+  "decides.imports.hint": "Ajouter plusieurs fiches d’un coup",
+  "decides.pod": "Envois, suppressions, accès",
+  "decides.pod.hint": "Et outils, connexions, clés",
+  "decides.pod.always": "Toujours dans le pod",
+  "decides.rest": "Le reste s’ouvre dans le pod.",
+  "decides.all": "Tout s’ouvre dans le pod.",
+  "decides.untrusted":
+    "Faites d’abord confiance à {name}, puis choisissez ce qui peut s’y valider.",
+  "decides.lapsed":
+    "{name} a changé depuis que vous lui faites confiance : rien ne peut s’y valider pour l’instant.",
+  "decides.trustAgain": "Lui faire de nouveau confiance",
+  "decides.loading": "Chargement de ce qui se valide dans l’appli",
+  "decides.failed": "Impossible de charger ce qui se valide dans l’appli.",
+  "decides.saving": "Enregistrement…",
+  "decides.saved": "Enregistré",
+  "decides.saveFailed":
+    "Le changement n’a peut-être pas été pris en compte. Voici ce que le pod retient maintenant.",
+  "decides.link": "Ce qui se valide dans l’appli",
   "podApps.renewal.label":
     "Laisser {name} renouveler les apps que vous utilisez déjà",
   "podApps.renewal.hint":

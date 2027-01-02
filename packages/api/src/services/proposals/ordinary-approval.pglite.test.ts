@@ -8,7 +8,7 @@
  * lists, the page-only rule, the approval door and its status door.
  *
  * Seams replaced, and why:
- *  - `loadPersonTokenApp` / `podAppTrusted` (routers/oauth/app-client.ts): the
+ *  - `loadPersonTokenApp` / `podAppTrustNow` (routers/oauth/app-client.ts): the
  *    live connection and the pod admin's trust are rows of tables and a
  *    document hash this harness does not seed; their own suites hold them
  *    (`pod-app.connections.pglite.test.ts`). `trustHolds` (the lapse rule) is
@@ -27,6 +27,8 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
+  /** What the pod admin lets people approve inside the app. */
+  decides: ["changes", "followups", "imports"],
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -66,7 +68,8 @@ vi.mock("../../access/index.js", async (importOriginal) => ({
 vi.mock("../../routers/oauth/app-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadPersonTokenApp: async () => h.app,
-  podAppTrusted: async () => h.trusted,
+  podAppTrustNow: async () =>
+    h.trusted ? { documentSha256: "aaa", decides: h.decides } : null,
 }));
 vi.mock(
   "../../routers/proposals/review-authority.js",
@@ -97,7 +100,7 @@ import {
   revertableForRow,
 } from "../../routers/proposals/revert.js";
 import { capturePlanKey } from "../intake/record-structure-intake.js";
-import { trustHolds } from "../pod-app-policy.js";
+import { resolveAppDecides, trustHolds } from "../pod-app-policy.js";
 import {
   isOrdinaryShape,
   ordinaryApprovalVerdict,
@@ -146,12 +149,14 @@ async function file(
     status?: string;
     revisions?: number;
     targetId?: string;
+    projectId?: string;
+    sessionId?: string;
   } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, now(), now())`,
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, project_id, session_id, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, $9, $10, now(), now())`,
     [
       id,
       over.status ?? ProposalStatus.PENDING,
@@ -165,6 +170,8 @@ async function file(
       ),
       JSON.stringify(Array.from({ length: over.revisions ?? 0 }, () => ({}))),
       over.workspaceId === undefined ? W : over.workspaceId,
+      over.projectId ?? null,
+      over.sessionId ?? null,
     ]
   );
   return id;
@@ -248,6 +255,7 @@ async function record(kind: string): Promise<string> {
 }
 
 beforeEach(async () => {
+  h.decides = ["changes", "followups", "imports"];
   PERSON = randomUUID();
   h.ran.length = 0;
   h.trusted = true;
@@ -575,7 +583,7 @@ const verdictOfRow = async (id: string) => {
         proposalType: r.proposal_type,
         data: r.data,
         sessionId: r.session_id,
-        projectId: null,
+        projectId: r.project_id,
         subjectUserId: r.subject_user_id,
       },
       userId: PERSON,
@@ -727,6 +735,45 @@ describe("what is judged is what the approval reads: beside the change", () => {
     }
   });
 
+  it("a new record that would join a project opens the sheet, alone or in a batch", async () => {
+    const project = randomUUID();
+    const filed = randomUUID();
+    const loose = randomUUID();
+    await q(`insert into projects (id, user_id, name) values ($1,$2,'P')`, [
+      project,
+      PERSON,
+    ]);
+    for (const [id, projectId] of [
+      [filed, project],
+      [loose, null],
+    ]) {
+      await q(
+        `insert into focus_sessions (id, user_id, title, goal, project_id) values ($1,$2,'s','g',$3)`,
+        [id, PERSON, projectId]
+      );
+    }
+    for (const data of [create({}), batch()]) {
+      const asked = async (more: Parameters<typeof file>[0]) =>
+        verdictOfRow(await file({ data, ...more }));
+      expect(await asked({ projectId: project })).toEqual(NOT_ORDINARY);
+      expect(await asked({ sessionId: filed })).toEqual(NOT_ORDINARY);
+      // A session the pod guessed places a batch's records all the same.
+      const guessed = { ...data, sessionSource: "derived" };
+      expect(await asked({ sessionId: filed, data: guessed })).toEqual(
+        NOT_ORDINARY
+      );
+      expect((await asked({ sessionId: loose })).ok).toBe(true);
+    }
+    // Changing a record files it nowhere.
+    const update = await file({
+      proposalType: "update",
+      targetId: await record("note"),
+      data: { data: { title: "New title" } },
+      projectId: project,
+    });
+    expect((await verdictOfRow(update)).ok).toBe(true);
+  });
+
   it("an op may name the request's own space, no other", async () => {
     const into = (targetWorkspaceId: string) => ({
       operations: [
@@ -739,6 +786,7 @@ describe("what is judged is what the approval reads: beside the change", () => {
     );
   });
 
+  // An import has its own rule and its own cases (`ordinary-import`).
   it("a batch is ordinary under the named doors only", async () => {
     const plain = { data: batch() };
     expect(
@@ -749,7 +797,6 @@ describe("what is judged is what the approval reads: beside the change", () => {
       ).ok
     ).toBe(true);
     for (const [targetType, proposalType] of [
-      ["entity", "import.graph"],
       ["entity", "update"],
       ["playbook", "create"],
       ["nothing_yet", "create"],
@@ -950,6 +997,111 @@ describe("the shape rule, on its own", () => {
         })
       )
     ).toBe(false);
+  });
+});
+
+describe("what a pod admin turned off for this app opens the sheet", () => {
+  const verdict = async (id: string) => {
+    const row = (
+      await q<Record<string, unknown>>(`select * from proposals where id=$1`, [
+        id,
+      ])
+    ).rows[0]!;
+    return runWithGrant(grantOf(), () =>
+      ordinaryApprovalVerdict({
+        proposal: {
+          id,
+          status: "pending",
+          workspaceId: W,
+          targetType: row.target_type,
+          targetId: row.target_id,
+          proposalType: row.proposal_type,
+          data: row.data,
+          sessionId: null,
+        } as OrdinaryProposalRow,
+        userId: PERSON,
+        ctx: { agentUserId: null },
+        roster: false,
+      })
+    );
+  };
+  const aRecord = () => file();
+  const aDocument = () =>
+    file({
+      targetType: "document",
+      data: { data: { title: "A page", content: "Text" } },
+    });
+
+  it("changes turned off: no record and no document, whatever else is on", async () => {
+    for (const make of [aRecord, aDocument]) {
+      const id = await make();
+      expect((await verdict(id)).ok).toBe(true);
+      h.decides = ["followups", "imports"];
+      expect(await verdict(id)).toEqual({ ok: false, why: "turned_off_here" });
+      await opensSheet(tap(id), id);
+      h.decides = ["changes"];
+      expect((await verdict(id)).ok).toBe(true);
+    }
+  });
+
+  it("adding several records at once follows the imports choice, one record the changes one", async () => {
+    const adding = (n: number) =>
+      file({
+        data: {
+          operations: Array.from({ length: n }, (_, i) => ({
+            op: "create_entity",
+            ref: `r${i}`,
+            profileSlug: "note",
+            title: `Note ${i}`,
+          })),
+        },
+      });
+    const [one, several] = [await adding(1), await adding(3)];
+    h.decides = ["changes"];
+    expect((await verdict(one)).ok).toBe(true);
+    expect(await verdict(several)).toEqual({
+      ok: false,
+      why: "turned_off_here",
+    });
+    h.decides = ["imports"];
+    expect(await verdict(one)).toEqual({ ok: false, why: "turned_off_here" });
+    expect((await verdict(several)).ok).toBe(true);
+  });
+
+  it("everything turned off: nothing is decided here", async () => {
+    h.decides = [];
+    const id = await aRecord();
+    await expect(tap(id)).rejects.toMatchObject({
+      cause: { reasonCode: "OPEN_THE_SHEET", why: "turned_off_here" },
+    });
+    expect(h.ran).toEqual([]);
+  });
+
+  it("a deletion and a message keep the sheet, whatever the choice holds", async () => {
+    h.decides = ["changes", "followups", "imports"];
+    for (const [targetType, proposalType, data] of [
+      ["entity", "delete", {}],
+      ["document", "delete", {}],
+      ["entity", "delete_pack", {}],
+      ["channel", "messaging.external.send", { body: "Hello" }],
+      ["capability", "capability.run", { skillId: randomUUID() }],
+    ] as const) {
+      const id = await file({ targetType, proposalType, data });
+      expect(await verdict(id), proposalType).toMatchObject({ ok: false });
+      await opensSheet(tap(id), id);
+    }
+  });
+
+  it("the stored choice: absent or unreadable is every group", () => {
+    const every = ["changes", "followups", "imports"];
+    for (const stored of [undefined, null, "imports", { imports: true }, 1]) {
+      expect(resolveAppDecides(stored)).toEqual(every);
+    }
+    expect(resolveAppDecides([])).toEqual([]);
+    expect(resolveAppDecides(["all", "*", null, ["changes"]])).toEqual([]);
+    expect(resolveAppDecides(["imports", "other", "imports"])).toEqual([
+      "imports",
+    ]);
   });
 });
 

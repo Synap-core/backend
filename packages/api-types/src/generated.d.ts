@@ -10899,6 +10899,12 @@ export type WidgetTrustLevel = "generated" | "installed" | "trusted";
  *   - "panel"           → side or floating panel surface
  */
 export type WidgetRole = "entity-renderer" | "panel" | "view-renderer" | "widget";
+declare const APP_DECIDES_GROUPS: readonly [
+	"changes",
+	"followups",
+	"imports"
+];
+export type AppDecidesGroup = (typeof APP_DECIDES_GROUPS)[number];
 declare const POD_PURPOSE_KINDS: readonly [
 	"personal",
 	"team"
@@ -10997,6 +11003,12 @@ export interface PodAppTrust {
 	documentSha256: string;
 	trustedBy: string;
 	trustedAt: string;
+	/**
+	 * What people may approve inside the app with a tap (founder, 1 Jan 2027),
+	 * chosen for this same document. Absent = every group. Read only
+	 * through `resolveAppDecides` (`services/pod-app-policy.ts`), never as is.
+	 */
+	decides?: AppDecidesGroup[];
 }
 export type PodAppsMode = "all" | "approved_only" | "synap_only";
 /**
@@ -32340,6 +32352,8 @@ export interface AdminPodTrust extends PodAppTrust {
 	domain: string | null;
 	/** The app's description changed since it was trusted: trust is paused until trusted again. */
 	lapsed: boolean;
+	/** What people may approve inside it. Lapsed: what trusting it again keeps. */
+	decides: AppDecidesGroup[];
 }
 /** An app the company uses, as every member reads it (`apps.podApproved`). */
 export interface PodApprovedApp {
@@ -51698,6 +51712,60 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				clientId?: string | undefined;
 				redirectHost?: string | undefined;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
+			};
+		}>;
+		adminSetAppDecides: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId: string;
+				decides: ("changes" | "followups" | "imports")[];
+				from: ("changes" | "followups" | "imports")[];
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
 			};
 			meta: object;
 			output: {
@@ -76890,7 +76958,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				request: {
 					id: string;
-					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
+					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_decides" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
 				};
 			} | {
 				action: {

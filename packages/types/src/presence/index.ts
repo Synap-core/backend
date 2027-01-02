@@ -518,6 +518,12 @@ export const PRESENCE_REQUEST_KINDS = {
    * `podAppTrustId` of the app's exact client id.
    */
   pod_app_trust: "setup",
+  /**
+   * apps.adminSetAppDecides: a pod admin lets people approve MORE inside one
+   * trusted app. Taking a group away asks nothing. The id is
+   * `podAppDecidesId` of the app and the exact choice.
+   */
+  pod_app_decides: "setup",
 } as const satisfies Record<string, SensitiveReason>;
 
 export type PresenceRequestKind = keyof typeof PRESENCE_REQUEST_KINDS;
@@ -593,6 +599,23 @@ export function podAppApprovalId(approval: {
  */
 export function podAppTrustId(clientId: string): Promise<string> {
   return sha256Hex(canonicalJson({ trustClientId: clientId.trim() }));
+}
+
+/**
+ * The id of one choice of what an app's people approve inside it
+ * (`pod_app_decides`): the app's exact client id and the groups chosen,
+ * hashed, so the proof opens THIS choice only.
+ */
+export function podAppDecidesId(choice: {
+  clientId: string;
+  decides: readonly string[];
+}): Promise<string> {
+  return sha256Hex(
+    canonicalJson({
+      decidesClientId: choice.clientId.trim(),
+      decides: [...new Set(choice.decides)].sort(),
+    })
+  );
 }
 
 /** The id of a device key being enrolled: hex SHA-256 of its SPKI DER (base64url) as sent. */
