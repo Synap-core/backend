@@ -104,7 +104,6 @@ export const IMPORT_FINDING_IDS = [
   "folded-into-note",
   "drawn-before",
   "linked-existing",
-  "match-reads-failed",
 ] as const;
 export type ImportFindingId = (typeof IMPORT_FINDING_IDS)[number];
 
@@ -116,7 +115,6 @@ export const IMPORT_FINDINGS_UNCOUNTED: ReadonlySet<ImportFindingId> =
     "multi-home",
     "low-type-diversity",
     "engine-fallback",
-    "match-reads-failed",
   ]);
 
 const FINDING_IDS: ReadonlySet<string> = new Set(IMPORT_FINDING_IDS);
