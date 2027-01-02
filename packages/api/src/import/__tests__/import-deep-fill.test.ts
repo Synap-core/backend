@@ -331,3 +331,37 @@ describe("deep import — the kind's status under another key", () => {
     expect(ops[0].properties).toEqual({ decisionStatus: "accepted" });
   });
 });
+
+describe("the create validator's profile read", () => {
+  it("a failed read is not remembered as an unknown profile: the next record reads again", async () => {
+    const { makeEntitySchemaValidator } =
+      await import("../../services/import/structuring.js");
+    let reads = 0;
+    const profiles = {
+      resolveProfile: async () => {
+        reads++;
+        if (reads === 1) throw new Error("profiles down");
+        return { id: "p-decision", defaultValues: {} };
+      },
+    } as never;
+    const validation = {
+      validateEntityCreateForProposal: async () => ({
+        valid: false,
+        errors: ["missing a required field"],
+      }),
+    } as never;
+    const validate = makeEntitySchemaValidator(profiles, validation, {
+      userId: "u1",
+      workspaceId: null,
+    });
+    const entity = { profileSlug: "decision", title: "Move to annual plans" };
+    // The failed read lets the record through, as an unknown profile does.
+    expect(await validate(entity)).toEqual({ valid: true, errors: [] });
+    // The next record reads the profile and is validated against it.
+    expect(await validate(entity)).toEqual({
+      valid: false,
+      errors: ["missing a required field"],
+    });
+    expect(reads).toBe(2);
+  });
+});

@@ -16,6 +16,7 @@
  * payload for an `import.graph` proposal.
  */
 
+import { createLogger } from "@synap-core/core";
 import { shortenTitle } from "@synap-core/types/titles";
 import type {
   CompositeCreateEntityOp,
@@ -716,6 +717,16 @@ export interface EntitySearch {
   }>;
 }
 
+const graphLogger = createLogger({ module: "import-deep" });
+
+/** `makeGraphResolver`'s resolver, with the count of lookups it could not read. */
+export type GraphResolver = ((
+  profileSlug: string,
+  title: string
+) => Promise<string | null>) & {
+  readonly failures: { matchReadFailures: number };
+};
+
 /**
  * Build a `resolveExisting` that links an extracted entity to a LIVE workspace
  * entity only on a CONFIDENT match. Conservative by design — a wrong merge is
@@ -733,20 +744,26 @@ export interface EntitySearch {
  *      profileSlug. Kept as an additional weak source because it's the indexed
  *      search already warm during import and it fuzz-normalizes punctuation.
  *
- * Returns null on any failure (no merge).
+ * Returns null when neither source matches (no merge). When BOTH reads fail
+ * it also returns null, so the record is made new, but the failure is logged
+ * and counted in `failures.matchReadFailures`: a failed read is not "no
+ * match".
  */
 export function makeGraphResolver(
   search: EntitySearch,
   ctx: { userId: string; workspaceId?: string }
-): (profileSlug: string, title: string) => Promise<string | null> {
+): GraphResolver {
   // Keep import merges within the target workspace (+ pod-wide records) when
   // one is set, else everything the person can read: the `entities.list` floor,
   // so a pod-wide record counts only if this person may read it.
   const scope = ctx.workspaceId
     ? entityLensWhere(ctx.userId, ctx.workspaceId, { includePodWide: true })
     : entityReadVisibleWhere(ctx.userId);
+  const failures = { matchReadFailures: 0 };
 
-  return async (profileSlug, title) => {
+  const resolve = async (profileSlug: string, title: string) => {
+    let identityFailed = false;
+    let identityError: unknown;
     // 1. SSOT: exact title / handle / alias, same kind, visible rows.
     try {
       const res = await resolveIdentity(db, {
@@ -757,8 +774,10 @@ export function makeGraphResolver(
         limit: 5,
       });
       if (res.match && res.entity) return res.entity.id;
-    } catch {
-      /* SSOT unavailable → fall through to Typesense */
+    } catch (e) {
+      // SSOT unavailable → fall through to Typesense.
+      identityFailed = true;
+      identityError = e;
     }
 
     // 2. Typesense normTitle fallback (fuzzy-normalized, same profileSlug).
@@ -780,11 +799,20 @@ export function makeGraphResolver(
           return doc.id;
         }
       }
-    } catch {
-      /* search unavailable → no merge */
+    } catch (searchError) {
+      if (identityFailed) {
+        failures.matchReadFailures++;
+        // Once per import: when the reads are down, every record fails alike.
+        if (failures.matchReadFailures === 1)
+          graphLogger.warn(
+            { identityError, searchError, userId: ctx.userId, profileSlug },
+            "import: both existing-record reads failed; records are made new, not linked"
+          );
+      }
     }
     return null;
   };
+  return Object.assign(resolve, { failures });
 }
 
 /**
@@ -1575,9 +1603,12 @@ export async function deepStructureImportItems(
       );
       const key = `${nameSlug ?? kind}|${variantTitleKey(title)}`;
       if (seenNames.has(key)) continue;
-      seenNames.add(key);
       const says = namesAsWords(name);
-      if (!nameSlug || !says || !says(fold(unit.text.normalize("NFC")))) {
+      const said = says?.(fold(unit.text.normalize("NFC"))) ?? false;
+      // A unit that does not say the name (its label drew on the text around
+      // it) must not block a later unit that does.
+      if (!nameSlug || !says || said) seenNames.add(key);
+      if (!nameSlug || !said) {
         counts.namesRefused++;
         continue;
       }

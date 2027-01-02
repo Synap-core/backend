@@ -526,6 +526,34 @@ describe("units engine: names in a unit", () => {
     expect(res.stats.extractedDrawn).toBe(2);
     expect(res.drawnRecordRefs?.size).toBe(2);
   });
+
+  it("a name refused in a unit that does not say it is still made from a later unit that does", async () => {
+    const twoUnits = [
+      "## Plan",
+      "",
+      "The spring plan needs one more call before it is final.",
+      "",
+      "## Calls",
+      "",
+      "We called Ada Stone about the spring plan on Monday.",
+      "",
+    ].join("\n");
+    const is = fakeIs((u) => ({
+      ...keepAsKnowledge(u),
+      names: [{ name: "Ada Stone", kind: "person" }],
+    }));
+    const res = await deepStructureImportItems(
+      [note("Alpha", twoUnits)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const people = creates(res.operations).filter(
+      (o) => o.profileSlug === "person"
+    );
+    expect(people.map((o) => o.title)).toEqual(["Ada Stone"]);
+    expect(res.stats.units).toMatchObject({ namesMade: 1, namesRefused: 1 });
+  });
 });
 
 describe("units engine: an IS without the label route", () => {

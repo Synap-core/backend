@@ -193,6 +193,38 @@ describe("linkExistingImportTargets", () => {
     expect(await resolve("company", "Quillfeather Partners")).toBeNull();
   });
 
+  it("the deep-import merge counts a lookup whose two reads both failed", async () => {
+    const searchDown = {
+      searchCollection: async () => {
+        throw new Error("search down");
+      },
+    };
+    const resolve = makeGraphResolver(searchDown, {
+      userId: ME,
+      workspaceId: MY_WS,
+    });
+    // Control: the identity read works and finds nothing; only search fails.
+    expect(await resolve("company", "Brindlewood Labs")).toBeNull();
+    expect(resolve.failures.matchReadFailures).toBe(0);
+
+    const working = h.db;
+    h.db = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error("db down");
+        },
+      }
+    );
+    try {
+      expect(await resolve("company", "Brindlewood Labs")).toBeNull();
+      expect(await resolve("company", "Quillfeather Partners")).toBeNull();
+    } finally {
+      h.db = working;
+    }
+    expect(resolve.failures.matchReadFailures).toBe(2);
+  });
+
   // Two reads: the kind's profiles (the slug door), then the entities.
   const down = () => {
     throw new Error("db down");
