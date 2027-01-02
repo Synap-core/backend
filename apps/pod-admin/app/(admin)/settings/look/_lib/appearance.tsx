@@ -8,19 +8,28 @@
  * A pod admin sees which theme is in force and can load a file (choose it,
  * paste it, or start from an example), CHECK it (the same compiler every page
  * read uses, so what passes here is what applies), apply it to the pod, or go
- * back to the console's own look. The pod keeps the text (`consoleTheme`); the
+ * back to the console's own look. At rest only the theme in force and the
+ * examples show; the file itself is behind "Edit the theme file", open by
+ * itself on an unsaved edit or an error. The pod keeps the text (`consoleTheme`); the
  * console never serves it as written (`lib/theme-file.ts`). Format and tokens:
  * `themes/README.md`.
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Textarea, addToast } from "@heroui/react";
+import {
+  Accordion,
+  AccordionItem,
+  Button,
+  Textarea,
+  addToast,
+} from "@heroui/react";
 import { useRouter } from "next/navigation";
 import {
   useConsoleLocale,
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { newerExample } from "../../../../../lib/theme-marker";
+import { DISCLOSURE_INDICATOR_PROPS } from "../../../../_lib/object/disclosure";
 import { SectionCard } from "../../../components/section-card";
 import { en, fr } from "./copy";
 import { ResourceRowError } from "../../../components/resource-row";
@@ -56,6 +65,8 @@ export function AppearanceSetting() {
   const [draft, setDraft] = useState("");
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [busy, setBusy] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const [opened, setOpened] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const checkSeq = useRef(0);
   const [attempt, setAttempt] = useState(0);
@@ -107,6 +118,7 @@ export function AppearanceSetting() {
   };
 
   const load = (css: string) => {
+    setEdited(true);
     setDraft(css);
     runCheck(css);
   };
@@ -147,6 +159,7 @@ export function AppearanceSetting() {
       // The look is injected by the root layout: render it again, in place, so
       // open frames keep their state and take the new tokens.
       router.refresh();
+      setEdited(false);
       setAttempt((n) => n + 1);
       setBusy(false);
     } catch {
@@ -180,6 +193,10 @@ export function AppearanceSetting() {
   // A theme older than the example it came from (the draft opens as the stored one).
   const newer =
     stored.state === "ready" ? newerExample(draft, stored.examples) : null;
+  const needsEditor =
+    edited ||
+    check.state === "failed" ||
+    (stored.state === "ready" && stored.errors.length > 0);
 
   return (
     <SectionCard title={t("title")} hint={t("hint")}>
@@ -226,65 +243,90 @@ export function AppearanceSetting() {
                     {t("examples.use", { name: e.name })}
                   </Button>
                 ))}
-              <Button size="sm" variant="light" onPress={downloadStarter}>
-                {t("starter.download")}
-              </Button>
-              <Button
-                size="sm"
-                variant="light"
-                onPress={() => fileInput.current?.click()}
-              >
-                {t("file.choose")}
-              </Button>
-              <input
-                ref={fileInput}
-                type="file"
-                accept=".css,text/css"
-                className="sr-only"
-                tabIndex={-1}
-                aria-hidden
-                onChange={(e) => {
-                  void onFile(e.target.files?.[0]);
-                  e.target.value = "";
-                }}
-              />
             </div>
 
-            <Textarea
-              label={t("draft.label")}
-              placeholder={t("draft.placeholder")}
-              value={draft}
-              onValueChange={(v) => {
-                setDraft(v);
-                setCheck({ state: "idle" });
-              }}
-              onBlur={() => draft && check.state === "idle" && runCheck(draft)}
-              minRows={8}
-              maxRows={20}
-              classNames={{ input: "font-mono type-meta" }}
-            />
-
-            <CheckResult check={check} t={t} />
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                color="primary"
-                isDisabled={check.state !== "ok" || busy}
-                isLoading={busy}
-                onPress={() => void write("PUT")}
+            <Accordion
+              className="px-0"
+              variant="light"
+              selectedKeys={needsEditor || opened ? ["edit"] : []}
+              onSelectionChange={(keys) =>
+                setOpened(keys === "all" || keys.has("edit"))
+              }
+            >
+              <AccordionItem
+                key="edit"
+                aria-label={t("edit")}
+                {...DISCLOSURE_INDICATOR_PROPS}
+                title={<span className="type-caption">{t("edit")}</span>}
               >
-                {t("apply")}
+                <div className="flex flex-col gap-3 pb-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="light" onPress={downloadStarter}>
+                      {t("starter.download")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="light"
+                      onPress={() => fileInput.current?.click()}
+                    >
+                      {t("file.choose")}
+                    </Button>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      accept=".css,text/css"
+                      className="sr-only"
+                      tabIndex={-1}
+                      aria-hidden
+                      onChange={(e) => {
+                        void onFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </div>
+
+                  <Textarea
+                    label={t("draft.label")}
+                    placeholder={t("draft.placeholder")}
+                    value={draft}
+                    onValueChange={(v) => {
+                      setEdited(true);
+                      setDraft(v);
+                      setCheck({ state: "idle" });
+                    }}
+                    onBlur={() =>
+                      draft && check.state === "idle" && runCheck(draft)
+                    }
+                    minRows={8}
+                    maxRows={20}
+                    classNames={{ input: "font-mono type-meta" }}
+                  />
+
+                  <CheckResult check={check} t={t} />
+
+                  <Button
+                    className="self-start"
+                    color="primary"
+                    isDisabled={check.state !== "ok" || busy}
+                    isLoading={busy}
+                    onPress={() => void write("PUT")}
+                  >
+                    {t("apply")}
+                  </Button>
+                </div>
+              </AccordionItem>
+            </Accordion>
+
+            {stored.css ? (
+              <Button
+                className="self-start"
+                variant="flat"
+                isDisabled={busy}
+                onPress={() => void write("DELETE")}
+              >
+                {t("reset")}
               </Button>
-              {stored.css ? (
-                <Button
-                  variant="flat"
-                  isDisabled={busy}
-                  onPress={() => void write("DELETE")}
-                >
-                  {t("reset")}
-                </Button>
-              ) : null}
-            </div>
+            ) : null}
           </div>
         ) : null}
       </div>
