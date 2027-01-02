@@ -541,6 +541,12 @@ export interface ProposalReviewGraph {
      * carrying a copy — the copy drifted once and cost a navigable graph node.
      */
     roles?: Array<{ profileSlug: string; isNew: boolean; status?: string }>;
+    /**
+     * A passage an import left out and nobody has taken back: approving does
+     * not create it. It and its links are not in `entityCount` /
+     * `relationCount`; a client that counts the arrays skips it.
+     */
+    leftOut?: true;
   }>;
   relations: Array<{
     type: string;

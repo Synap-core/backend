@@ -18,6 +18,7 @@ import {
 } from "../../../../lib/workspace-decision.js";
 import { uuidQueryParam } from "./_openapi.js";
 import { SOURCE_ROOT_ID_PATTERN } from "../../../../import/import-stable-identity.js";
+import { IMPORT_ENGINES } from "../../../../import/import-engines.js";
 
 /**
  * Optional original-input descriptor carried with a proposal-first graph
@@ -710,7 +711,7 @@ export const ImportRequestSchema = z
      * (default) or `units` (segment first, the AI labels each unit). Read
      * only with `aiStructure: true`.
      */
-    engine: z.enum(["draw", "units"]).optional(),
+    engine: z.enum(IMPORT_ENGINES).optional(),
     items: z
       .array(
         z.object({

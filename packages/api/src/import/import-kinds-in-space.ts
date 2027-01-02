@@ -2,9 +2,8 @@
  * The kinds an import may type its records with: those usable in the space
  * it files into (`usableInSpace`: pod-wide, homed there, or shared with it),
  * never another space's domain kinds (finding 6dfcf36d, round 16 on the
- * founder's vault: an import into a test space typed a YouTube channel as
- * another space's 'source-soirees', tools as 'tool_request', a project as a
- * 'campaign' and an essay's imagined fund as 8 'funding-source' records).
+ * founder's vault: an import into a test space typed records with another
+ * space's domain kinds).
  *
  * The person SEES those kinds (the kind floor shows a pod-scope kind homed in
  * any space they belong to), but a record of this import lands in its own

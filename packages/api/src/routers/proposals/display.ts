@@ -120,6 +120,7 @@ import type {
   ProposalFate,
   ProposalWaits,
 } from "@synap-core/types/proposals/fate";
+import { isImportLeftOutDrop } from "@synap-core/types/proposals";
 import { isSessionStartChange } from "@synap-core/types/proposals/intent";
 import {
   isCaptureGraph,
@@ -2915,6 +2916,9 @@ export function buildProposalGraph(
         ? { existingEntityId: entityOp.existingEntityId }
         : {}),
       ...(roles.length > 0 ? { roles } : {}),
+      // A passage an import left out, not taken back: approving skips it.
+      // The node stays (ordinals, restore); the counts leave it out.
+      ...(isImportLeftOutDrop(data, ref) ? { leftOut: true as const } : {}),
     });
   });
 
@@ -2997,11 +3001,15 @@ export function buildProposalGraph(
     0
   );
 
+  const leftOut = new Set(entities.filter((e) => e.leftOut).map((e) => e.ref));
+
   return {
     entities,
     relations,
-    entityCount: entities.length,
-    relationCount: relations.length,
+    entityCount: entities.length - leftOut.size,
+    relationCount: relations.filter(
+      (r) => !leftOut.has(r.sourceRef ?? "") && !leftOut.has(r.targetRef ?? "")
+    ).length,
     facetCount,
     ...plan,
     ...config,

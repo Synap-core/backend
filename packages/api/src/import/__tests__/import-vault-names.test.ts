@@ -81,7 +81,7 @@ describe("a note's own leading Date line dates it", () => {
     obsidianNoteToImportItem("Other/Meeting.md", content).metadata.date;
 
   it("06/09/2023 is read day first, under a heading too", () => {
-    expect(date("Date: 06/09/2023\n\n1. Counter strap development  ")).toBe(
+    expect(date("Date: 06/09/2023\n\n1. Garden shed repairs  ")).toBe(
       "2023-09-06"
     );
     expect(date("# Sync\n\ndate : 6 September 2023  \n")).toBe("2023-09-06");

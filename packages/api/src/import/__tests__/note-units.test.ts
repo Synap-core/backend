@@ -273,7 +273,7 @@ const STACK = [
   "for API : ?? (try Light)",
   "",
   "",
-  "### Event-Driven API:",
+  "### Batch Import Jobs:",
   "![[Pasted image 20000101.png]]",
   "",
 ].join("\n");
@@ -294,7 +294,7 @@ describe('"key: value" lines', () => {
         "Web",
         "runtime: fast\nframework: NextThing\nfor API : ?? (try Light)",
       ],
-      ["section", "Web", "Event-Driven API:"],
+      ["section", "Web", "Batch Import Jobs:"],
     ]);
   });
 
@@ -424,6 +424,53 @@ describe("headings with nothing under them", () => {
       ["section", "Basis > Kinds", "Neutral one"],
       ["paragraph", "Basis > Kinds > Others:", "Some text."],
       ["section", "Basis", "[[Linked idea]]"],
+    ]);
+  });
+});
+
+describe('a "#" heading after a list that ends on a short line and a rule', () => {
+  const tail = ["", "---", "", "# Next", "Some text here."];
+  const bullets = ["## List", "- Rye", "- Barley", "- Oats", ...tail].join(
+    "\n"
+  );
+  const numbered = ["## List", "1. Rye", "2. Barley", "3. Oats", ...tail].join(
+    "\n"
+  );
+
+  it("walkNoteSections starts a new section at the heading", () => {
+    const walked = walkNoteSections(bullets);
+    expect(walked.map((s) => s.first)).toEqual([0, 3, 7]);
+    expect(walked.at(-1)!.lines).toEqual(["# Next", "Some text here."]);
+  });
+
+  it("keeps every bullet, under its own heading", () => {
+    const units = noteUnits(bullets, PATH);
+    expectSpans(bullets, units);
+    expect(brief(units)).toEqual([
+      ["bullets", "List", "- Rye\n- Barley\n- Oats"],
+      ["paragraph", "Next", "Some text here."],
+    ]);
+  });
+
+  it("keeps every numbered item, under its own heading", () => {
+    const units = noteUnits(numbered, PATH);
+    expectSpans(numbered, units);
+    expect(brief(units)).toEqual([
+      ["bullets", "List", "1. Rye\n2. Barley\n3. Oats"],
+      ["paragraph", "Next", "Some text here."],
+    ]);
+  });
+
+  it("a lone short bullet after prose is a point that stops before the heading", () => {
+    const body = ["## List", "Grain for the week.", "", "- Oats", ...tail].join(
+      "\n"
+    );
+    const units = noteUnits(body, PATH);
+    expectSpans(body, units);
+    expect(brief(units)).toEqual([
+      ["paragraph", "List", "Grain for the week."],
+      ["point", "List", "- Oats"],
+      ["paragraph", "Next", "Some text here."],
     ]);
   });
 });

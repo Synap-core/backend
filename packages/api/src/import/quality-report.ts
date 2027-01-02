@@ -859,6 +859,15 @@ export function buildImportQualityReport(
     typeof stats.units === "object" && stats.units !== null
       ? (stats.units as Record<string, unknown>)
       : undefined;
+  const groupingFailed = num(unitsEngine?.groupingFailed);
+  if (groupingFailed && groupingFailed > 0) {
+    findings.push({
+      id: "units-grouping-failed",
+      severity: "warn",
+      message: `For ${groupingFailed} note(s) the stronger model could not group related passages, so some ideas may be split across records.`,
+      metric: groupingFailed,
+    });
+  }
   if (unitsEngine && foldedRecords.length > 0) {
     findings.push({
       id: "units-left-out",

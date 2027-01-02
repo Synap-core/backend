@@ -245,6 +245,10 @@ export const en = {
   "item.leaveOut": "Leave out",
   "item.putBack": "Put back",
   "item.failed": "That didn’t go through. Try again.",
+  "item.retry": "Try again",
+  // A per-item write the pod refused: no "try again", it would fail the same.
+  "item.decided": "This request was already decided, so it can’t change now.",
+  "item.refused": "You can’t change this request.",
   // A cleanup pack reviewed item by item (pod health W3 lane E).
   "pack.count": "{n, plural, one {# item} other {# items}}",
   "pack.picture.summary":
@@ -475,11 +479,86 @@ export const en = {
   "import.changedBy": "Why the import changed this",
   "import.quality.blocker": "Blocker",
   "import.leftOut.count":
-    "{n, plural, one {# passage left out} other {# passages left out}}",
-  "import.leftOut.showAll": "Show all {n}",
+    "{n, plural, =0 {No passage left out} one {# passage left out} other {# passages left out}}",
+  "import.leftOut.showAll":
+    "Show all {n, plural, one {# passage} other {# passages}}",
   "import.leftOut.make": "Make a record",
   "import.leftOut.added": "Will be added",
+  "import.leftOut.adding": "Adding…",
+  "import.leftOut.leaving": "Leaving out…",
+  "import.leftOut.failedAdd": "Couldn’t add this passage.",
+  "import.leftOut.failedLeave": "Couldn’t leave this passage out.",
   "import.approveCount": "Approve {ticked} of {total}",
+  // What the import found, one sentence per finding the pod files
+  // (`import-review-model.ts` IMPORT_FINDING_IDS). An id not here shows the
+  // pod's own sentence.
+  "import.finding.empty-graph":
+    "This import found nothing to add. Reject it and check the files.",
+  "import.finding.structure-failures":
+    "{n, plural, one {# file} other {# files}} could not be read in full (too long, or empty).",
+  "import.finding.not-structured":
+    "{n, plural, one {# file was added as a plain note} other {# files were added as plain notes}}: the agent did not answer in time, so nothing was drawn out of {n, plural, one {it} other {them}}.",
+  "import.finding.ai-unavailable":
+    "Read without the agent: each file is one note and nothing was drawn out of it. Import again later to sort it.",
+  "import.finding.empty-files":
+    "{n, plural, one {# empty file was} other {# empty files were}} skipped: nothing to add.",
+  "import.finding.all-pod-wide":
+    "{n, plural, one {# record is} other {All # records are}} open to every space: none goes into a space of its own.",
+  "import.finding.multi-home": "The records go into several spaces.",
+  "import.finding.low-type-diversity":
+    "Almost everything was added as the same kind of record, mostly notes: little was sorted.",
+  "import.finding.schema-degraded-to-note":
+    "{n, plural, one {# record was added as a note} other {# records were added as notes}}: the files did not give what {n, plural, one {its kind needs} other {their kinds need}}. Title and text are kept.",
+  "import.finding.no-entity-fill":
+    "{n, plural, one {# record has} other {# records have}} only a title: no text and no details.",
+  "import.finding.lost-bodies":
+    "{n, plural, one {# file would lose its text} other {# files would lose their text}}: merged into another record, or matched by name to an older one.",
+  "import.finding.proposed-updates":
+    "{n, plural, one {# file matches an older record by name, with other text: its text is} other {# files match older records by name, with other text: their text is}} offered as an update, for you to tick.",
+  "import.finding.folded-files":
+    "{n, plural, one {# file was} other {# files were}} merged into another record of this import.",
+  "import.finding.path-twins":
+    "{n, plural, one {# file name is} other {# file names are}} written two ways with the same letters, and read as one file.",
+  "import.finding.empty-extracted":
+    "{n, plural, one {# record drawn out of your notes has} other {# records drawn out of your notes have}} nothing of {n, plural, one {its} other {their}} own: no text, no description, no details.",
+  "import.finding.claim-repeats-title":
+    "{n, plural, one {# piece of knowledge only repeats its title} other {# pieces of knowledge only repeat their title}}: opening {n, plural, one {it} other {them}} tells nothing more.",
+  "import.finding.drawn-as-note":
+    "{n, plural, one {# record drawn out of your notes is a plain note} other {# records drawn out of your notes are plain notes}}: the idea was not given a kind.",
+  "import.finding.empty-records":
+    "{n, plural, one {# record to be made has} other {# records to be made have}} only a name: no text, no description, no details.",
+  "import.finding.hollow-extracted":
+    "{n, plural, one {# record drawn out of your notes carries no passage of its note} other {# records drawn out of your notes carry no passage of their note}}: opening {n, plural, one {it} other {them}} shows only a title.",
+  "import.finding.invented-fields":
+    "{n, plural, one {# detail the agent filled in was} other {# details the agent filled in were}} removed: your notes never said so. The records start from their usual values.",
+  "import.finding.restated-notes":
+    "{n, plural, one {# record only repeated its note and was} other {# records only repeated their note and were}} merged into it.",
+  "import.finding.units-grouping-failed":
+    "For {n, plural, one {# note} other {# notes}}, related passages could not be grouped, so some ideas may be split across several records.",
+  "import.finding.units-left-out":
+    "{n, plural, one {# passage of your notes was} other {# passages of your notes were}} left out, each with its reason.",
+  "import.finding.folded-records":
+    "{n, plural, one {# record drawn out of a note was merged into its note} other {# records drawn out of notes were merged into their note}}.",
+  "import.finding.drawn-unaccounted":
+    "The count of records drawn out of your notes does not add up: {n, plural, one {# record is} other {# records are}} missing or counted twice.",
+  "import.finding.engine-fallback":
+    "The closer reading of your notes could not run, so they were read the usual way.",
+  "import.finding.units-not-labelled":
+    "{n, plural, one {# note was not read closely: it is} other {# notes were not read closely: they are}} added as {n, plural, one {a note} other {notes}}, with nothing drawn out.",
+  "import.finding.units-invalid-kinds":
+    "{n, plural, one {# idea was given a kind the agent was not offered, so it was added as a note} other {# ideas were given a kind the agent was not offered, so they were added as notes}}.",
+  "import.finding.kind-disagreements":
+    "{n, plural, one {# record was} other {# records were}} given another kind than the agent chose, following what your note says.",
+  "import.finding.ai-links-dropped":
+    "{n, plural, one {# link the agent suggested was} other {# links the agent suggested were}} left out: the import links a record only to its note, to the records its passage names, and as you linked your notes.",
+  "import.finding.mentions-by-rule":
+    "{n, plural, one {# link was} other {# links were}} made because a record’s passage names another record of this import.",
+  "import.finding.folded-into-note":
+    "{n, plural, one {# idea only repeated an older copy of its note and was} other {# ideas only repeated an older copy of their note and were}} merged into it.",
+  "import.finding.drawn-before":
+    "{n, plural, one {# record or link from an earlier import was} other {# records or links from an earlier import were}} reused, not added again.",
+  "import.finding.linked-existing":
+    "{n, plural, one {# record is} other {# records are}} linked to something you already have.",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
   "confirmSheet.back": "Back to the app",
@@ -748,6 +827,10 @@ export const fr: Catalog<typeof en> = {
   "item.leaveOut": "Laisser de côté",
   "item.putBack": "Remettre",
   "item.failed": "Cela n’a pas abouti. Réessayez.",
+  "item.retry": "Réessayer",
+  "item.decided":
+    "Cette demande a déjà été traitée\u00a0: elle ne peut plus changer.",
+  "item.refused": "Vous ne pouvez pas modifier cette demande.",
   "pack.count": "{n, plural, one {# élément} other {# éléments}}",
   "pack.picture.summary":
     "{items, plural, one {# élément relié à} other {# éléments reliés à}} {targets, plural, one {# objet} other {# objets}}",
@@ -958,11 +1041,84 @@ export const fr: Catalog<typeof en> = {
   "import.changedBy": "Pourquoi l’import a modifié cette fiche",
   "import.quality.blocker": "Bloquant",
   "import.leftOut.count":
-    "{n, plural, one {# passage laissé de côté} other {# passages laissés de côté}}",
-  "import.leftOut.showAll": "Tout afficher ({n})",
+    "{n, plural, =0 {Aucun passage laissé de côté} one {# passage laissé de côté} other {# passages laissés de côté}}",
+  "import.leftOut.showAll":
+    "{n, plural, one {Afficher le passage} other {Afficher les # passages}}",
   "import.leftOut.make": "En faire une fiche",
   "import.leftOut.added": "Sera ajouté",
+  "import.leftOut.adding": "Ajout en cours…",
+  "import.leftOut.leaving": "Mise de côté en cours…",
+  "import.leftOut.failedAdd": "Impossible d’ajouter ce passage.",
+  "import.leftOut.failedLeave": "Impossible de laisser ce passage de côté.",
   "import.approveCount": "Approuver {ticked} sur {total}",
+  "import.finding.empty-graph":
+    "Cet import n’a rien trouvé à ajouter. Rejetez-le et vérifiez les fichiers.",
+  "import.finding.structure-failures":
+    "{n, plural, one {# fichier n’a pas pu être lu} other {# fichiers n’ont pas pu être lus}} en entier (trop long ou vide).",
+  "import.finding.not-structured":
+    "{n, plural, one {# fichier a été ajouté comme simple note} other {# fichiers ont été ajoutés comme simples notes}}\u00a0: l’agent n’a pas répondu à temps, rien n’en a été tiré.",
+  "import.finding.ai-unavailable":
+    "Lu sans l’agent\u00a0: chaque fichier devient une note, sans rien en tirer. Relancez l’import plus tard pour le trier.",
+  "import.finding.empty-files":
+    "{n, plural, one {# fichier vide a été ignoré} other {# fichiers vides ont été ignorés}}\u00a0: rien à ajouter.",
+  "import.finding.all-pod-wide":
+    "{n, plural, one {# fiche est visible} other {Les # fiches sont visibles}} dans tous les espaces\u00a0: aucune n’est rangée dans un espace.",
+  "import.finding.multi-home":
+    "Les fiches sont réparties dans plusieurs espaces.",
+  "import.finding.low-type-diversity":
+    "Presque tout a été ajouté comme un même type de fiche, surtout des notes\u00a0: peu de choses ont été triées.",
+  "import.finding.schema-degraded-to-note":
+    "{n, plural, one {# fiche a été ajoutée comme note} other {# fiches ont été ajoutées comme notes}}\u00a0: les fichiers ne donnaient pas ce que leur type demande. Le titre et le texte sont gardés.",
+  "import.finding.no-entity-fill":
+    "{n, plural, one {# fiche n’a} other {# fiches n’ont}} qu’un titre\u00a0: ni texte ni détails.",
+  "import.finding.lost-bodies":
+    "{n, plural, one {# fichier perdrait son texte} other {# fichiers perdraient leur texte}}\u00a0: fusionné dans une autre fiche, ou rapproché par son nom d’une fiche plus ancienne.",
+  "import.finding.proposed-updates":
+    "{n, plural, one {# fichier porte le nom d’une fiche plus ancienne au texte différent\u00a0: son texte est proposé} other {# fichiers portent le nom de fiches plus anciennes au texte différent\u00a0: leur texte est proposé}} en mise à jour, à cocher.",
+  "import.finding.folded-files":
+    "{n, plural, one {# fichier a été fusionné} other {# fichiers ont été fusionnés}} dans une autre fiche de cet import.",
+  "import.finding.path-twins":
+    "{n, plural, one {# nom de fichier est écrit} other {# noms de fichier sont écrits}} de deux façons avec les mêmes lettres, et lus comme un seul fichier.",
+  "import.finding.empty-extracted":
+    "{n, plural, one {# fiche tirée de vos notes n’a} other {# fiches tirées de vos notes n’ont}} rien en propre\u00a0: ni texte, ni description, ni détails.",
+  "import.finding.claim-repeats-title":
+    "{n, plural, one {# connaissance ne fait que répéter son titre} other {# connaissances ne font que répéter leur titre}}\u00a0: les ouvrir n’apprend rien de plus.",
+  "import.finding.drawn-as-note":
+    "{n, plural, one {# fiche tirée de vos notes est une simple note} other {# fiches tirées de vos notes sont de simples notes}}\u00a0: l’idée n’a pas reçu de type.",
+  "import.finding.empty-records":
+    "{n, plural, one {# fiche à créer n’a} other {# fiches à créer n’ont}} qu’un nom\u00a0: ni texte, ni description, ni détails.",
+  "import.finding.hollow-extracted":
+    "{n, plural, one {# fiche tirée de vos notes ne reprend aucun passage de sa note} other {# fiches tirées de vos notes ne reprennent aucun passage de leur note}}\u00a0: on n’y voit qu’un titre.",
+  "import.finding.invented-fields":
+    "{n, plural, one {# détail rempli par l’agent a été retiré} other {# détails remplis par l’agent ont été retirés}}\u00a0: vos notes ne disaient rien de tel. Les fiches partent de leurs valeurs habituelles.",
+  "import.finding.restated-notes":
+    "{n, plural, one {# fiche ne faisait que répéter sa note et y a été fusionnée} other {# fiches ne faisaient que répéter leur note et y ont été fusionnées}}.",
+  "import.finding.units-grouping-failed":
+    "Pour {n, plural, one {# note} other {# notes}}, les passages liés n’ont pas pu être regroupés\u00a0: certaines idées peuvent être réparties sur plusieurs fiches.",
+  "import.finding.units-left-out":
+    "{n, plural, one {# passage de vos notes a été laissé de côté} other {# passages de vos notes ont été laissés de côté}}, chacun avec sa raison.",
+  "import.finding.folded-records":
+    "{n, plural, one {# fiche tirée d’une note a été fusionnée dans sa note} other {# fiches tirées de notes ont été fusionnées dans leur note}}.",
+  "import.finding.drawn-unaccounted":
+    "Le compte des fiches tirées de vos notes ne tombe pas juste\u00a0: {n, plural, one {# fiche manque ou est comptée} other {# fiches manquent ou sont comptées}} deux fois.",
+  "import.finding.engine-fallback":
+    "La lecture fine de vos notes n’a pas pu avoir lieu\u00a0: elles ont été lues de la façon habituelle.",
+  "import.finding.units-not-labelled":
+    "{n, plural, one {# note n’a pas été lue en détail\u00a0: elle est ajoutée comme note} other {# notes n’ont pas été lues en détail\u00a0: elles sont ajoutées comme notes}}, sans rien en tirer.",
+  "import.finding.units-invalid-kinds":
+    "{n, plural, one {# idée a reçu un type non proposé à l’agent\u00a0: elle a été ajoutée comme note} other {# idées ont reçu un type non proposé à l’agent\u00a0: elles ont été ajoutées comme notes}}.",
+  "import.finding.kind-disagreements":
+    "{n, plural, one {# fiche a reçu un autre type} other {# fiches ont reçu un autre type}} que celui choisi par l’agent, d’après ce que dit votre note.",
+  "import.finding.ai-links-dropped":
+    "{n, plural, one {# lien suggéré par l’agent a été laissé de côté} other {# liens suggérés par l’agent ont été laissés de côté}}\u00a0: l’import relie une fiche seulement à sa note, aux fiches que son passage nomme, et comme vous avez relié vos notes.",
+  "import.finding.mentions-by-rule":
+    "{n, plural, one {# lien a été créé} other {# liens ont été créés}} parce que le passage d’une fiche nomme une autre fiche de cet import.",
+  "import.finding.folded-into-note":
+    "{n, plural, one {# idée ne faisait que répéter une ancienne version de sa note et y a été fusionnée} other {# idées ne faisaient que répéter une ancienne version de leur note et y ont été fusionnées}}.",
+  "import.finding.drawn-before":
+    "{n, plural, one {# fiche ou lien d’un import précédent a été repris, sans être ajouté de nouveau} other {# fiches ou liens d’un import précédent ont été repris, sans être ajoutés de nouveau}}.",
+  "import.finding.linked-existing":
+    "{n, plural, one {# fiche est reliée} other {# fiches sont reliées}} à ce que vous avez déjà.",
   "vault.showAll": "Tout afficher ({n})",
   "knowledgeKey.create": "Ajouter la procédure {key}",
   "knowledgeKey.update": "Modifier la procédure {key}",

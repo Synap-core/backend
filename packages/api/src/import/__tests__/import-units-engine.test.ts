@@ -526,6 +526,34 @@ describe("units engine: names in a unit", () => {
     expect(res.stats.extractedDrawn).toBe(2);
     expect(res.drawnRecordRefs?.size).toBe(2);
   });
+
+  it("a name refused in a unit that does not say it is still made from a later unit that does", async () => {
+    const twoUnits = [
+      "## Plan",
+      "",
+      "The spring plan needs one more call before it is final.",
+      "",
+      "## Calls",
+      "",
+      "We called Ada Stone about the spring plan on Monday.",
+      "",
+    ].join("\n");
+    const is = fakeIs((u) => ({
+      ...keepAsKnowledge(u),
+      names: [{ name: "Ada Stone", kind: "person" }],
+    }));
+    const res = await deepStructureImportItems(
+      [note("Alpha", twoUnits)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const people = creates(res.operations).filter(
+      (o) => o.profileSlug === "person"
+    );
+    expect(people.map((o) => o.title)).toEqual(["Ada Stone"]);
+    expect(res.stats.units).toMatchObject({ namesMade: 1, namesRefused: 1 });
+  });
 });
 
 describe("units engine: an IS without the label route", () => {
@@ -807,6 +835,89 @@ describe("units engine: a busy model is not a gone model", () => {
     expect(res.stats.notStructuredWhy?.["Alpha.md"]).toBe("the model was busy");
     expect(res.stats.units).toMatchObject({ units: 2, notLabelled: 0 });
     expect(res.stats).not.toHaveProperty("unitsStopped");
+  });
+});
+
+describe("units engine: a refusal no retry can change", () => {
+  const two = [note("Alpha", HEADED), note("Beta", HEADED)];
+  const refusing = (status: number) => {
+    const is = fakeIs(keepAsKnowledge);
+    const timeouts: Array<number | undefined> = [];
+    let calls = 0;
+    const client = {
+      ...is.client,
+      async importLabel(
+        _req: ImportLabelRequest,
+        options?: { timeoutMs?: number }
+      ): Promise<ImportLabelOutcome> {
+        calls++;
+        timeouts.push(options?.timeoutMs);
+        return { ok: false, status, code: "refused", error: "refused" };
+      },
+    };
+    return { client, calls: () => calls, timeouts };
+  };
+  const run = (client: ReturnType<typeof refusing>["client"]) =>
+    deepStructureImportItems(
+      two,
+      client,
+      { validSlugs: KINDS, engine: "units", concurrency: 1 },
+      { logger }
+    );
+
+  it("out of credits: asked once, the run stops and says why", async () => {
+    const is = refusing(402);
+    const res = await run(is.client);
+    expect(is.calls()).toBe(1);
+    expect(res.stats.notStructured).toEqual(["Alpha.md", "Beta.md"]);
+    expect(res.stats.notStructuredWhy?.["Beta.md"]).toMatch(/out of credits/);
+    expect(res.stats.units).toMatchObject({ notLabelled: 2 });
+  });
+
+  it("a 400 is not asked again; the next note still is", async () => {
+    const is = refusing(400);
+    await run(is.client);
+    expect(is.calls()).toBe(2);
+  });
+
+  it("a label call is given the time of two model calls", async () => {
+    const is = refusing(400);
+    await run(is.client);
+    expect(is.timeouts[0]).toBe(150_000);
+  });
+});
+
+describe("units engine: a grouping the IS could not do", () => {
+  it("is counted per note and said in the report", async () => {
+    const is = fakeIs(keepAsKnowledge);
+    const client = {
+      ...is.client,
+      async importLabel(req: ImportLabelRequest): Promise<ImportLabelOutcome> {
+        const out = await is.client.importLabel(req);
+        if (out.ok && out.answer.meta && req.note.title === "Alpha")
+          out.answer.meta.grouping = {
+            status: "failed",
+            model: null,
+            promptVersion: "group-v1",
+            joins: 0,
+            modelMs: 1,
+          };
+        return out;
+      },
+    };
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED), note("Beta", HEADED)],
+      client,
+      { validSlugs: KINDS, engine: "units", concurrency: 1 },
+      { logger }
+    );
+    expect(res.stats.units).toMatchObject({ groupingFailed: 1 });
+    const finding = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+    }).findings.find((f) => f.id === "units-grouping-failed");
+    expect(finding).toMatchObject({ severity: "warn", metric: 1 });
   });
 });
 

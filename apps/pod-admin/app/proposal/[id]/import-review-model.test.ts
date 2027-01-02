@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { formatMessage } from "@synap-core/types/i18n";
+import { en, fr } from "./copy";
 import {
+  IMPORT_FINDING_IDS,
+  IMPORT_FINDINGS_UNCOUNTED,
   cleanLeftOutReason,
   importAdditions,
   importApproveCount,
   importChangesOf,
+  importFindingWords,
+  importLeftOutCount,
+  itemWriteFailure,
   readImportLeftOut,
   readImportQuality,
 } from "./import-review-model";
@@ -41,6 +48,102 @@ describe("import review model", () => {
         structure: null,
       })
     ).toEqual({ ticked: 1, total: 2 });
+  });
+
+  it("a passage still left out is no item; one made a record counts in both numbers", () => {
+    const passageRefs = new Set(["left-1", "left-2"]);
+    // left-1 still dropped, left-2 made a record (its reject taken back).
+    expect(
+      importApproveCount({
+        refs: ["e1", "e2", "left-1", "left-2"],
+        dispositions: { "left-1": { status: "reject" } },
+        structure: null,
+        passageRefs,
+      })
+    ).toEqual({ ticked: 3, total: 3 });
+    // Any other item left out still counts in the total.
+    expect(
+      importApproveCount({
+        refs: ["e1", "e2", "left-1", "left-2"],
+        dispositions: {
+          e1: { status: "reject" },
+          "left-1": { status: "reject" },
+        },
+        structure: null,
+        passageRefs,
+      })
+    ).toEqual({ ticked: 2, total: 3 });
+  });
+
+  it("the left-out count is what the pod still holds dropped, and all of them once declined", () => {
+    const items = [{ ref: "left-1" }, { ref: "left-2" }, { ref: null }];
+    const dispositions = { "left-1": { status: "reject" } };
+    expect(importLeftOutCount({ items, dispositions, declined: false })).toBe(
+      2
+    );
+    expect(
+      importLeftOutCount({ items, dispositions: {}, declined: false })
+    ).toBe(1);
+    expect(importLeftOutCount({ items, dispositions, declined: true })).toBe(3);
+  });
+
+  it("a per-item write's failure: decided, refused, or worth another try", () => {
+    const err = (code: string) => ({ data: { code } });
+    expect(itemWriteFailure(err("CONFLICT"))).toBe("decided");
+    expect(itemWriteFailure(err("PRECONDITION_FAILED"))).toBe("decided");
+    expect(itemWriteFailure(err("FORBIDDEN"))).toBe("refused");
+    expect(itemWriteFailure(err("NOT_FOUND"))).toBe("refused");
+    expect(itemWriteFailure(err("INTERNAL_SERVER_ERROR"))).toBe("failed");
+    expect(itemWriteFailure(new Error("network"))).toBe("failed");
+    expect(itemWriteFailure(null)).toBe("failed");
+  });
+
+  it("every finding the pod files has a sentence in English and in French", () => {
+    expect(new Set(IMPORT_FINDING_IDS).size).toBe(IMPORT_FINDING_IDS.length);
+    for (const id of IMPORT_FINDING_IDS) {
+      const key = `import.finding.${id}` as const;
+      const counted = !IMPORT_FINDINGS_UNCOUNTED.has(id);
+      for (const [locale, catalog] of [
+        ["en", en],
+        ["fr", fr],
+      ] as const) {
+        const message: string = catalog[key];
+        expect(message, `${locale} ${key}`).toEqual(expect.any(String));
+        // The count is said exactly when the finding counts something.
+        expect(message.includes("{n"), `${locale} ${key} counts`).toBe(counted);
+        for (const n of [1, 3]) {
+          const said = formatMessage(message, { n }, locale);
+          expect(said, `${locale} ${key} n=${n}`).not.toMatch(/[{}]|\(s\)/);
+          if (counted) expect(said).toContain(String(n));
+        }
+      }
+      expect(fr[key], `${key} is translated`).not.toBe(en[key]);
+    }
+  });
+
+  it("a finding's words: the catalog's for an id it knows, the pod's otherwise", () => {
+    expect(importFindingWords({ id: "lost-bodies", metric: 2 })).toEqual({
+      key: "import.finding.lost-bodies",
+      n: 2,
+    });
+    expect(importFindingWords({ id: "empty-graph", metric: null })).toEqual({
+      key: "import.finding.empty-graph",
+      n: null,
+    });
+    // A counted sentence with no count, or an id not known: the pod's words.
+    expect(importFindingWords({ id: "lost-bodies", metric: null })).toBeNull();
+    expect(importFindingWords({ id: "new-check", metric: 4 })).toBeNull();
+    const q = readImportQuality({
+      quality: {
+        score: 80,
+        summary: "x",
+        findings: [
+          { id: "lost-bodies", severity: "blocker", message: "m", metric: 2 },
+          { id: "drawn-as-note", severity: "warn", message: "m", metric: "3" },
+        ],
+      },
+    });
+    expect(q?.findings.map((f) => f.metric)).toEqual([2, null]);
   });
 
   it("the quality line is read as filed, blockers first, info left out", () => {

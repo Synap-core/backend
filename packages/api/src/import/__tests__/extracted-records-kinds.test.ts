@@ -126,7 +126,7 @@ const MANIFESTO = sourceText(
     "**Partenaires :** Tissu associatif français (Station F, 42 School) pour lancer la saison régionale.",
     "• Indépendance numérique (Europe vs GAFAM).",
     "Les organisations non gouvernementales soutiennent aussi la sortie annuelle. Greenpeace tient un stand sur l'environnement. Médecins Sans Frontières assure les secours au départ.",
-    "We looked up incubators and found 1kubator in France.",
+    "We looked up incubators and found 7nursery in France.",
   ].join("\n")
 );
 
@@ -233,10 +233,10 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
       "its text calls it a partner",
     ],
     [
-      "1kubator",
+      "7nursery",
       {
-        location: "Bordeaux, France",
-        description: "Incubator (Bordeaux pole) the club wrote to.",
+        location: "Lyon, France",
+        description: "Incubator (Lyon branch) the team wrote to.",
       },
       "its text calls it an incubator",
     ],
