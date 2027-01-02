@@ -1225,7 +1225,8 @@ export const skillsRouter = router({
       // An agent moving an approved rule's review date later (or removing it)
       // asks a person, as `skills.update` does. The proposal IS that one-field
       // `skill/update`, so its approval replays there and nothing else moves.
-      const actingAgentUserId = getActingAgentUserId() ?? ctx.agentUserId;
+      const actingAgentUserId =
+        getActingAgentUserId() ?? ctx.agentUserId ?? undefined;
       // The gate below runs for an agent only: every key is held to its grant.
       await assertKeyMayWrite({
         subjectType: "skill",

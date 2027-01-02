@@ -903,6 +903,43 @@ describe("a rule that is only the person's own", () => {
     expect(await rulesOf(intent)).toMatchObject([
       { scope: "user", user_id: MATE },
     ]);
+    // A pod admin decides it, and the request goes all the way through.
+    const [request] = await q<{ id: string }>(
+      `select id from proposals where target_type = 'rule' and proposal_type = 'update' and status = 'pending'`
+    );
+    await approve(BOSS, request!.id);
+    expect(await rulesOf(intent)).toMatchObject([
+      { scope: "pod", user_id: MATE },
+    ]);
+  });
+
+  it("a pod admin reaches a person's own rule only through that person's request", async () => {
+    const intent = words();
+    const { ruleId } = (await make(MATE, JUST_ME, { intent })) as {
+      ruleId: string;
+    };
+    // Asked directly, with no request: nothing is found, nothing changes.
+    await (
+      await caller(BOSS, null)
+    )
+      .updateRule({ id: ruleId, intent, scope: WHOLE_POD } as never)
+      .catch(() => undefined);
+    expect(await rulesOf(intent)).toMatchObject([
+      { scope: "user", user_id: MATE },
+    ]);
+    // Applied as somebody else's request: the rule is not its person's.
+    const out = await updateRuleGoverned({
+      userId: BOSS,
+      ownerUserId: OUTSIDER,
+      ruleId,
+      workspaceId: null,
+      intent,
+      scope: WHOLE_POD,
+    } as never);
+    expect(out).toMatchObject({ status: "not_found" });
+    expect(await rulesOf(intent)).toMatchObject([
+      { scope: "user", user_id: MATE },
+    ]);
   });
 });
 

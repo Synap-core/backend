@@ -64,6 +64,7 @@ import {
   automations,
   eq,
   and,
+  or,
   getActingAgentUserId,
   inArray,
   personOfOwner,
@@ -478,8 +479,10 @@ export async function updateRuleGoverned(
       })
     ),
   });
-  // A request to make a space's rule pod-wide is a pod admin's to decide,
-  // with or without a seat there: they apply it on the rule itself.
+  // A request to make a space's rule, or a person's own, pod-wide is a pod
+  // admin's to decide, with or without a seat there: they apply it on the rule
+  // itself. A person's own rule is reached only for the request of its own
+  // person; nothing else opens it.
   const row =
     !seen &&
     input.scope.kind === "pod" &&
@@ -489,7 +492,13 @@ export async function updateRuleGoverned(
           where: and(
             eq(skills.id, input.ruleId),
             eq(skills.category, RULE_CATEGORY),
-            eq(skills.scope, "workspace")
+            or(
+              eq(skills.scope, "workspace"),
+              and(
+                eq(skills.scope, "user"),
+                eq(skills.userId, input.ownerUserId ?? "")
+              )
+            )
           ),
         })
       : seen;
